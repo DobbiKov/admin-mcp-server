@@ -9,3 +9,4 @@ tools.json
 
 *.tar.gz
 
+.env
