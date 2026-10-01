@@ -213,6 +213,17 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
             store.save_tool(defn)
         return {"created": created, "updated": updated, "variables": sorted(new_vars), "reload": apply_reload()}
 
+    @app.get("/api/status", dependencies=[api])
+    def status():
+        """What this process really exposes over MCP vs what the database says (for debugging)."""
+        db_tools = store.list_tools()
+        return {
+            "process_id": os.getpid(),
+            "exposed_over_mcp": reloader.live_tools(),
+            "enabled_in_db": sorted(t["name"] for t in db_tools if t.get("enabled", True)),
+            "disabled_in_db": sorted(t["name"] for t in db_tools if not t.get("enabled", True)),
+        }
+
     @app.get("/api/export", dependencies=[api])
     def export():
         return store.export_config()

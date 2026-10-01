@@ -14,9 +14,10 @@ logger = logging.getLogger(__name__)
 
 
 class ToolReloader:
-    def __init__(self, mcp, load_config: Callable[[], dict]):
+    def __init__(self, mcp, load_config: Callable[[], dict], on_change: Callable[[], None] | None = None):
         self.mcp = mcp
         self.load_config = load_config
+        self.on_change = on_change  # called after a reload that changed the tool list
         self._lock = threading.Lock()
         self._registered: dict[str, str] = {}  # tool name -> fingerprint of its definition
 
@@ -44,25 +45,60 @@ class ToolReloader:
             added = [n for n in desired if n not in self._registered]
             updated = [n for n in desired if n in self._registered and self._registered[n] != desired[n][0]]
 
+            failures = []
+            applied_removed, applied_updated = [], []
             for name in removed + updated:
-                self._remove(name)
-            for name in added + updated:
+                try:
+                    self._remove(name)
+                except Exception as e:  # keep the registry equal to reality: the tool is still exposed
+                    logger.error("Could not remove tool %s: %s", name, e)
+                    failures.append(f"{name}: {e}")
+                    continue
+                (applied_removed if name in removed else applied_updated).append(name)
+            for name in added + applied_updated:
                 fp, fn, defn = desired[name]
-                self.mcp.tool(name=name, description=defn["description"])(fn)
+                try:
+                    self.mcp.tool(name=name, description=defn["description"])(fn)
+                except Exception as e:
+                    logger.error("Could not register tool %s: %s", name, e)
+                    failures.append(f"{name}: {e}")
+                    continue
                 self._registered[name] = fp
 
-            logger.info("Reload done: added=%s updated=%s removed=%s", added, updated, removed)
-            return {
-                "ok": True,
+            logger.info("Reload done: added=%s updated=%s removed=%s failures=%s", added, applied_updated, applied_removed, failures)
+            if (added or applied_updated or applied_removed) and self.on_change:
+                try:
+                    self.on_change()
+                except Exception as e:
+                    logger.warning("on_change callback failed: %s", e)
+            result = {
+                "ok": not failures,
                 "added": added,
-                "updated": updated,
-                "removed": removed,
+                "updated": applied_updated,
+                "removed": applied_removed,
                 "tools": sorted(self._registered),
             }
+            if failures:
+                result["error"] = "Some tools could not be applied: " + "; ".join(failures)
+            return result
 
     def _remove(self, name: str) -> None:
-        try:
-            self.mcp.remove_tool(name)
-        except Exception as e:  # already gone
-            logger.warning("Could not remove tool %s: %s", name, e)
+        """Unregister a tool. Raises if FastMCP could not do it.
+
+        FastMCP 2.x: mcp.remove_tool(name). FastMCP 3+/4: mcp.local_provider.remove_tool(name).
+        """
+        provider = getattr(self.mcp, "local_provider", None)
+        remover = provider.remove_tool if provider is not None else self.mcp.remove_tool
+        remover(name)
         self._registered.pop(name, None)
+
+    def live_tools(self) -> list[str]:
+        """What an MCP client really gets from tools/list right now (not our bookkeeping)."""
+        import asyncio
+        from fastmcp import Client
+
+        async def _list():
+            async with Client(self.mcp) as c:
+                return sorted(t.name for t in await c.list_tools())
+
+        return asyncio.run(_list())

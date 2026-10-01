@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 from fastmcp import FastMCP
 
 from admin_api import make_admin_app
+from notifier import ToolListNotifier
 from reloader import ToolReloader
 from store import Store
 
@@ -35,7 +36,9 @@ def build_app(db_file: Path = DB_FILE) -> FastAPI:
         name="MonServeurMCP",
         instructions="Description du rôle de ce serveur pour le LLM client.",
     )
-    reloader = ToolReloader(mcp, store.export_config)
+    notifier = ToolListNotifier()
+    mcp.add_middleware(notifier)
+    reloader = ToolReloader(mcp, store.export_config, on_change=notifier.notify)
     logger.info("Initial load: %s", reloader.reload())
 
     mcp_app = mcp.http_app(path="/mcp", transport="streamable-http")

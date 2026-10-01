@@ -101,6 +101,8 @@ docker cp mcp-admin:/data/tools.db ./tools.db.backup
 ### Tools page
 
 Lists all tools. You can switch a tool on or off, edit it (click its name), duplicate it, or delete it.
+
+**Enabled and disabled tools.** A disabled tool stays in the database with all its settings, but it is **not exposed through MCP**: clients never see it and cannot call it. Switch it back on to make it available again. Use the switch in the list or the one at the top of the editor. Disabled rows are dimmed and marked *Désactivé / Disabled*. The state survives restarts and is kept by Export and Import.
 **Exporter JSON** downloads everything. **Importer JSON** merges a file in (see below).
 
 ### Editing a tool
@@ -225,7 +227,15 @@ Dockerfile, docker-compose.yml, requirements.txt, .dockerignore
 example.py        The original hand-written server this project generalises
 ```
 
+## FastMCP versions
+
+The code works with FastMCP 2.12 (what the Docker image installs, see `requirements.txt`) and with FastMCP 4.x. Both were tested for add, edit, disable and delete.
+FastMCP 4 is stateless: the server cannot push `tools/list_changed`, so a client sees a changed tool list the next time it lists tools (in MCP Inspector, click **List Tools** or reconnect).
+FastMCP 2.x sends the notification to connected clients.
+
 ## Troubleshooting
+
+- **A disabled or deleted tool is still listed in a client:** restart the server after upgrading the code, then open `/admin/api/status`. `exposed_over_mcp` is what the server really serves over MCP, taken from a live `tools/list`. If it is correct, the client is showing an old list (click **List Tools** or reconnect). If a tool could not be removed, the admin shows an error when you save.
 
 - **`Not Found` on `/admin`:** use `http://<host>:4000/admin/`. `/` and `/admin` redirect there.
 - **Cannot reach the admin from another machine:** set `ADMIN_PASSWORD`. Without it, only localhost is allowed.
