@@ -1,0 +1,17 @@
+services:
+  mcp-admin:
+    build: .
+    image: mcp-server-adm:latest
+    ports:
+      - "4000:4000"
+    environment:
+      # Required to reach the admin from another machine (without it, only localhost inside the container can).
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      # Keeps admin sessions valid across restarts.
+      SESSION_SECRET: ${SESSION_SECRET:-}
+    volumes:
+      - mcp-data:/data
+    restart: unless-stopped
+
+volumes:
+  mcp-data:

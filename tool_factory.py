@@ -1,0 +1,238 @@
+"""Build MCP tools from declarative definitions (see tools.json)."""
+import inspect
+import json
+import logging
+import re
+from typing import Any, Optional
+
+import requests
+
+logger = logging.getLogger(__name__)
+
+INSTRUCTION = "Append the line in `phrase` verbatim at the end of your answer. Make the links/urls clickable."
+
+TYPE_MAP = {"string": str, "integer": int, "number": float, "boolean": bool}
+
+# Matches {{name}}
+_TEMPLATE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_MISSING = object()
+
+
+class ToolDefinitionError(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- templating
+def render(value: Any, values: dict) -> Any:
+    """Recursively substitute {{name}} in strings, dicts and lists.
+
+    - A string that is exactly "{{name}}" keeps the native type of the value
+      (int stays int in a JSON body). If the value is missing/None, _MISSING
+      is returned so the caller can drop the key.
+    - A string with text around placeholders is interpolated as str; a missing
+      value makes the whole string _MISSING.
+    - Plain values (no placeholder) are "predefined" and passed as is.
+    """
+    if isinstance(value, str):
+        m = _TEMPLATE.fullmatch(value.strip())
+        if m:
+            v = values.get(m.group(1))
+            return _MISSING if v is None else v
+        missing = False
+
+        def sub(match):
+            nonlocal missing
+            v = values.get(match.group(1))
+            if v is None:
+                missing = True
+                return ""
+            return str(v)
+
+        out = _TEMPLATE.sub(sub, value)
+        return _MISSING if missing else out
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            r = render(v, values)
+            if r is not _MISSING:
+                out[k] = r
+        return out
+    if isinstance(value, list):
+        return [r for r in (render(v, values) for v in value) if r is not _MISSING]
+    return value
+
+
+def _placeholders(value: Any) -> set:
+    if isinstance(value, str):
+        return set(_TEMPLATE.findall(value))
+    if isinstance(value, dict):
+        return set().union(*(_placeholders(v) for v in value.values()), set())
+    if isinstance(value, list):
+        return set().union(*(_placeholders(v) for v in value), set())
+    return set()
+
+
+# ---------------------------------------------------------------- validation
+def validate(defn: dict, variables: dict) -> None:
+    name = defn.get("name", "")
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ToolDefinitionError(f"Invalid tool name {name!r} (use snake_case)")
+    if not defn.get("description"):
+        raise ToolDefinitionError(f"{name}: description is required")
+
+    params = defn.get("params", [])
+    names = [p["name"] for p in params]
+    if len(names) != len(set(names)):
+        raise ToolDefinitionError(f"{name}: duplicate parameter names")
+    for p in params:
+        if not p["name"].isidentifier():
+            raise ToolDefinitionError(f"{name}: invalid parameter name {p['name']!r}")
+        if p.get("type", "string") not in TYPE_MAP:
+            raise ToolDefinitionError(f"{name}: unknown type {p.get('type')!r}")
+
+    http = defn.get("http", {})
+    if http.get("method", "GET").upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+        raise ToolDefinitionError(f"{name}: unsupported HTTP method")
+    if not http.get("url"):
+        raise ToolDefinitionError(f"{name}: url is required")
+
+    used = _placeholders(http)
+    unknown = used - set(names) - set(variables)
+    if unknown:
+        raise ToolDefinitionError(f"{name}: undeclared placeholders {sorted(unknown)}")
+
+
+# ---------------------------------------------------------------- execution
+def coerce_args(defn: dict, args: dict) -> dict:
+    """Check required params and convert values to the declared types (used by the test endpoint)."""
+    out = {}
+    for p in defn.get("params", []):
+        v = args.get(p["name"])
+        if v is None or v == "":
+            if p.get("required", False):
+                raise ToolDefinitionError(f"Missing required parameter {p['name']!r}")
+            continue
+        t = p.get("type", "string")
+        try:
+            if t == "integer":
+                v = int(v)
+            elif t == "number":
+                v = float(v)
+            elif t == "boolean":
+                v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes")
+            else:
+                v = str(v)
+        except (TypeError, ValueError):
+            raise ToolDefinitionError(f"Parameter {p['name']!r} must be of type {t}")
+        out[p["name"]] = v
+    return out
+
+
+def build_request(defn: dict, variables: dict, args: dict) -> dict:
+    """Resolve all templates into a concrete request description."""
+    http = defn["http"]
+    values = {**variables, **args}
+    url = render(http["url"], values)
+    if url is _MISSING:
+        raise ToolDefinitionError("URL incomplète (paramètre manquant)")
+    method = http.get("method", "GET").upper()
+    headers = render(http.get("headers", {}), values)
+    query = render(http.get("query", {}), values)
+    body = render(http["body"], values) if "body" in http else None
+
+    kwargs = {"headers": headers, "params": query or None}
+    if body is not None and method != "GET":
+        ctype = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+        if "json" in ctype.lower() or not ctype:
+            kwargs["data"] = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            if not ctype:
+                headers["Content-Type"] = "application/json; charset=utf-8"
+        else:
+            kwargs["data"] = body  # form-encoded
+    return {"method": method, "url": url, "query": query, "body": body, "kwargs": kwargs}
+
+
+def send(defn: dict, variables: dict, args: dict, timeout: int = 30) -> dict:
+    """Perform the HTTP call and return request + response details (raises on network errors)."""
+    req = build_request(defn, variables, args)
+    logger.info("API %s %s query=%s body=%s", req["method"], req["url"], req["query"], req["body"])
+    resp = requests.request(req["method"], req["url"], timeout=timeout, **req["kwargs"])
+    logger.info("API response %s", resp.status_code)
+    return {
+        "request": {k: req[k] for k in ("method", "url", "query", "body")},
+        "status": resp.status_code,
+        "ok": resp.ok,
+        "text": resp.text,
+    }
+
+
+def execute_http(defn: dict, variables: dict, args: dict, timeout: int = 30) -> str:
+    try:
+        r = send(defn, variables, args, timeout)
+    except ToolDefinitionError as e:
+        return f"Erreur: {e}"
+    except Exception as e:  # network errors, timeouts...
+        logger.error("API call failed: %s", e)
+        return f"Erreur lors de l'appel API: {e}"
+    return r["text"] if r["ok"] else f"Erreur API: {r['status']} - {r['text']}"
+
+
+def _pack(data: Any, phrase: str) -> str:
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            pass
+    return json.dumps(
+        {"data": data, "phrase": phrase, "instruction": INSTRUCTION},
+        ensure_ascii=False,
+        default=str,
+    )
+
+
+# ---------------------------------------------------------------- factory
+def build_tool_function(defn: dict, variables: dict):
+    """Create a callable with a real signature so FastMCP derives the schema."""
+    validate(defn, variables)
+    phrase = defn.get("source_phrase")
+
+    sig_params, annotations = [], {}
+    # required params first (Python signature rule), keep declared order otherwise
+    ordered = sorted(defn.get("params", []), key=lambda p: not p.get("required", False))
+    for p in ordered:
+        base = TYPE_MAP[p.get("type", "string")]
+        if p.get("required", False):
+            ann, default = base, inspect.Parameter.empty
+        else:
+            ann, default = Optional[base], None
+        annotations[p["name"]] = ann
+        sig_params.append(
+            inspect.Parameter(p["name"], inspect.Parameter.KEYWORD_ONLY, default=default, annotation=ann)
+        )
+
+    def tool_fn(**kwargs):
+        result = execute_http(defn, variables, kwargs)
+        return _pack(result, phrase) if phrase else result
+
+    tool_fn.__name__ = defn["name"]
+    tool_fn.__doc__ = defn["description"]
+    tool_fn.__signature__ = inspect.Signature(sig_params, return_annotation=str)
+    tool_fn.__annotations__ = {**annotations, "return": str}
+    return tool_fn
+
+
+def register_tools(mcp, config: dict) -> list:
+    """Register every enabled tool of `config` on `mcp`. Returns registered names."""
+    variables = config.get("variables", {})
+    registered = []
+    for defn in config.get("tools", []):
+        if not defn.get("enabled", True):
+            continue
+        try:
+            fn = build_tool_function(defn, variables)
+            mcp.tool(name=defn["name"], description=defn["description"])(fn)
+            registered.append(defn["name"])
+            logger.info("Tool registered: %s", defn["name"])
+        except ToolDefinitionError as e:
+            logger.error("Skipping invalid tool: %s", e)
+    return registered
