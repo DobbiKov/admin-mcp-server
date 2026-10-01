@@ -80,6 +80,10 @@ def validate(defn: dict, variables: dict) -> None:
     if not defn.get("description"):
         raise ToolDefinitionError(f"{name}: description is required")
 
+    for key in ("source_phrase", "instruction"):
+        if defn.get(key) is not None and not isinstance(defn[key], str):
+            raise ToolDefinitionError(f"{name}: {key} must be text")
+
     params = defn.get("params", [])
     names = [p["name"] for p in params]
     if len(names) != len(set(names)):
@@ -177,17 +181,17 @@ def execute_http(defn: dict, variables: dict, args: dict, timeout: int = 30) -> 
     return r["text"] if r["ok"] else f"Erreur API: {r['status']} - {r['text']}"
 
 
-def _pack(data: Any, phrase: str) -> str:
+def _pack(data: Any, phrase: str | None, instruction: str) -> str:
     if isinstance(data, str):
         try:
             data = json.loads(data)
         except ValueError:
             pass
-    return json.dumps(
-        {"data": data, "phrase": phrase, "instruction": INSTRUCTION},
-        ensure_ascii=False,
-        default=str,
-    )
+    payload = {"data": data}
+    if phrase:
+        payload["phrase"] = phrase
+    payload["instruction"] = instruction
+    return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 # ---------------------------------------------------------------- factory
@@ -195,6 +199,9 @@ def build_tool_function(defn: dict, variables: dict):
     """Create a callable with a real signature so FastMCP derives the schema."""
     validate(defn, variables)
     phrase = defn.get("source_phrase")
+    # Optional per-tool instruction for the model; empty -> the default (sent only with a source phrase).
+    custom_instruction = (defn.get("instruction") or "").strip()
+    instruction = custom_instruction or INSTRUCTION
 
     sig_params, annotations = [], {}
     # required params first (Python signature rule), keep declared order otherwise
@@ -212,7 +219,7 @@ def build_tool_function(defn: dict, variables: dict):
 
     def tool_fn(**kwargs):
         result = execute_http(defn, variables, kwargs)
-        return _pack(result, phrase) if phrase else result
+        return _pack(result, phrase, instruction) if (phrase or custom_instruction) else result
 
     tool_fn.__name__ = defn["name"]
     tool_fn.__doc__ = defn["description"]

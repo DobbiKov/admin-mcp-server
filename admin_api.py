@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from reloader import ToolReloader
 from store import Store
-from tool_factory import ToolDefinitionError, coerce_args, send, validate
+from tool_factory import INSTRUCTION, ToolDefinitionError, coerce_args, send, validate
 
 logger = logging.getLogger(__name__)
 
@@ -212,6 +212,11 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
         for defn in tools:
             store.save_tool(defn)
         return {"created": created, "updated": updated, "variables": sorted(new_vars), "reload": apply_reload()}
+
+    @app.get("/api/defaults", dependencies=[api])
+    def defaults():
+        """Built-in values a tool falls back to when a field is left empty."""
+        return {"instruction": INSTRUCTION}
 
     @app.get("/api/status", dependencies=[api])
     def status():

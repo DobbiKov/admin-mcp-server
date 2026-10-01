@@ -114,6 +114,7 @@ The editor has two coloured zones.
 - **Name:** lowercase letters, digits and `_` (for example `service_annuaire`).
 - **Description:** the model reads this to decide when to use the tool. Be precise.
 - **Source message:** an optional sentence the model appends verbatim to its answer.
+- **Instruction for the model:** optional. The text sent to the model with every result, telling it what to do with the source message. Leave it empty to use the default (*"Append the line in `phrase` verbatim at the end of your answer. Make the links/urls clickable."*), which is only sent when a source message is set. If you fill it in, it replaces the default for this tool, and it is sent even without a source message. Results then look like `{"data": ..., "phrase": ..., "instruction": ...}`.
 - **Parameters:** values the model provides. Each has a name, a type (text, integer, number, boolean), optional or required, and a description that the model reads.
 
 **HTTP zone (what the server sends)**
@@ -146,6 +147,7 @@ This is what Export and Import use (`tools.json` in the repo is an example):
       "name": "search_people",
       "description": "Search people by name or id.",
       "source_phrase": "Result provided by the directory service.",
+      "instruction": "Append `phrase` at the end of your answer, in italics.",
       "enabled": true,
       "params": [
         { "name": "nom", "type": "string", "required": false, "description": "Family name" },

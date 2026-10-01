@@ -118,7 +118,7 @@
   .bridge span { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 </style>
 </head>
-<body x-data="app()" x-init="init()" x-cloak>
+<body x-data="app()" x-cloak>  <!-- Alpine calls init() itself; do not add x-init="init()" (it registers listeners twice) -->
 
 <header x-show="view !== 'loading' && view !== 'login'">
   <div class="bar">
@@ -230,6 +230,14 @@
           <label class="f" x-text="t('sourcePhrase')"></label>
           <textarea x-model="edit.source_phrase" style="min-height:60px"></textarea>
           <p class="hint" x-text="t('sourcePhraseHint')"></p>
+        </div>
+        <div class="field" style="margin:14px 0 0">
+          <div class="row between">
+            <label class="f" style="margin:0" x-text="t('instruction')"></label>
+            <button class="ghost" x-show="edit.instruction" @click="edit.instruction = ''" x-text="t('useDefault')"></button>
+          </div>
+          <textarea x-model="edit.instruction" :placeholder="defaults.instruction" style="min-height:60px; margin-top:4px"></textarea>
+          <p class="hint" x-text="t('instructionHint')"></p>
         </div>
       </div>
 
@@ -400,6 +408,8 @@ const I18N = {
     bridge: 'Les paramètres du modèle alimentent la requête :',
     disabled: 'Désactivé', offHint: 'Outil désactivé : conservé en base, mais non exposé aux clients MCP. Réactivez-le pour le rendre disponible.',
     toggledOn: 'Outil activé', toggledOff: 'Outil désactivé (non exposé)',
+    instruction: 'Instruction pour le modèle', useDefault: 'Utiliser l’instruction par défaut',
+    instructionHint: 'Optionnel. Envoyée au modèle avec chaque résultat pour dire quoi faire du message de source ou de la réponse. Vide = instruction par défaut (grisée ci-dessus), utilisée si un message de source est défini.',
     title: 'Admin des outils MCP', tools: 'Outils', variables: 'Variables', logout: 'Déconnexion',
     loginSub: 'Connexion à l’administration', password: 'Mot de passe', signIn: 'Se connecter',
     toolsSub: 'Chaque outil est appelable par le modèle. Les changements sont actifs immédiatement.',
@@ -434,6 +444,8 @@ const I18N = {
     bridge: 'The model’s parameters feed the request:',
     disabled: 'Disabled', offHint: 'Tool disabled: kept in the database but not exposed to MCP clients. Enable it to make it available.',
     toggledOn: 'Tool enabled', toggledOff: 'Tool disabled (not exposed)',
+    instruction: 'Instruction for the model', useDefault: 'Use the default instruction',
+    instructionHint: 'Optional. Sent to the model with every result to say what to do with the source message or the answer. Empty = the default instruction (greyed out above), used when a source message is set.',
     title: 'MCP tools admin', tools: 'Tools', variables: 'Variables', logout: 'Sign out',
     loginSub: 'Sign in to the admin', password: 'Password', signIn: 'Sign in',
     toolsSub: 'Each tool can be called by the model. Changes go live immediately.',
@@ -469,7 +481,7 @@ const PLACEHOLDER = /^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
 function app() {
   return {
     view: 'loading', lang: 'fr', loginRequired: false, password: '', busy: false,
-    tools: [], variables: {}, varRows: [], edit: null, isNew: false, origName: null,
+    tools: [], variables: {}, defaults: {instruction: ''}, varRows: [], edit: null, isNew: false, origName: null,
     testArgs: {}, testResult: null, toast: {msg: '', err: false}, _prefill: null, _toastTimer: null,
 
     t(k) { return (I18N[this.lang] && I18N[this.lang][k]) || k; },
@@ -518,6 +530,7 @@ function app() {
       const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
       try {
         this.variables = await this.api('GET', '/variables');
+        this.defaults = await this.api('GET', '/defaults');
         if (h === 'variables') {
           this.varRows = Object.entries(this.variables).map(([key, value]) => ({key, value}));
           this.view = 'vars';
@@ -534,7 +547,10 @@ function app() {
     // ---- list actions
     newTool() { this._prefill = null; location.hash = '#/new'; if (location.hash === '#/new') this.route(); },
     duplicate(tl) {
-      this._prefill = {...JSON.parse(JSON.stringify(tl)), name: tl.name + '_copy'};
+      const taken = new Set(this.tools.map(t => t.name));
+      let name = tl.name + '_copy', n = 2;
+      while (taken.has(name)) name = tl.name + '_copy' + n++;
+      this._prefill = {...JSON.parse(JSON.stringify(tl)), name};
       if (location.hash === '#/new') this.route(); else location.hash = '#/new';
     },
     async toggle(tl, on) {
@@ -600,7 +616,7 @@ function app() {
       const http = d.http || {}, names = (d.params || []).map(p => p.name);
       const rows = o => Object.entries(o || {}).map(([k, v]) => this.valueToRow(k, v, names));
       return {
-        name: d.name, description: d.description || '', source_phrase: d.source_phrase || '', enabled: d.enabled !== false,
+        name: d.name, description: d.description || '', source_phrase: d.source_phrase || '', instruction: d.instruction || '', enabled: d.enabled !== false,
         params: (d.params || []).map(p => ({name: p.name, type: p.type || 'string', required: !!p.required, description: p.description || ''})),
         method: (http.method || 'GET').toUpperCase(), url: http.url || '',
         headers: rows(http.headers), query: rows(http.query), body: rows(http.body),
@@ -615,6 +631,7 @@ function app() {
         http: {method: e.method, url: e.url.trim(), headers: obj(e.headers), query: obj(e.query)},
       };
       if (e.source_phrase.trim()) d.source_phrase = e.source_phrase.trim();
+      if (e.instruction.trim()) d.instruction = e.instruction.trim();
       if (e.method !== 'GET' && e.body.some(r => r.key.trim())) d.http.body = obj(e.body);
       return d;
     },
