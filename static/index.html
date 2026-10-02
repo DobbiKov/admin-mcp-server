@@ -25,10 +25,19 @@
   header { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
   .bar { max-width: 1000px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
   .env-badge { margin-left: 10px; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700;
-               letter-spacing: .06em; text-transform: uppercase; color: #fff; background: #d97706; }
-  body[data-env="prod"] .env-badge { background: var(--err); }
-  body[data-env]:not([data-env="prod"]) header { border-top: 4px solid #d97706; }
-  body[data-env="prod"] header { border-top: 4px solid var(--err); }
+               letter-spacing: .06em; text-transform: uppercase; color: var(--accent-ink); background: var(--accent); }
+  /* Per-environment theme: prod keeps the red accent, anything else (test, ...) turns blue. */
+  header { border-top: 4px solid var(--accent); }
+  body[data-env]:not([data-env="prod"]) {
+    --accent: #1d5fd1; --accent-ink: #fff; --bg: #eef3fb; --line: #d3deef; --code: #e3ebf8;
+  }
+  body[data-env]:not([data-env="prod"]) header { background: #e1ebfb; }
+  @media (prefers-color-scheme: dark) {
+    body[data-env]:not([data-env="prod"]) {
+      --accent: #5b9bff; --accent-ink: #0d1626; --bg: #0f1624; --card: #172033; --line: #27344d; --code: #101a2b;
+    }
+    body[data-env]:not([data-env="prod"]) header { background: #1b2740; }
+  }
   .brand { font-weight: 700; letter-spacing: .2px; }
   .brand::before { content: ""; display: inline-block; width: 10px; height: 10px; background: var(--accent);
                    border-radius: 2px; margin-right: 8px; }
