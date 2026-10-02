@@ -2,8 +2,9 @@ services:
   mcp-admin:
     build: .
     image: mcp-server-adm:latest
+    platform: linux/amd64
     ports:
-      - "4000:4000"
+      - "4100:4000"
     environment:
       # Required to reach the admin from another machine (without it, only localhost inside the container can).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
@@ -12,6 +13,8 @@ services:
     volumes:
       - mcp-data:/data
     restart: unless-stopped
+    env_file:
+      - .env
 
 volumes:
   mcp-data:
