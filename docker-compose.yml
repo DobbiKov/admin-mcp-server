@@ -7,7 +7,7 @@ services:
       - "4100:4000"
     environment:
       # Label shown in the admin UI (badge + title): prod (default), test, ...
-      APP_ENV: ${APP_ENV:-prod}
+      APP_ENV: test
       # Required to reach the admin from another machine (without it, only localhost inside the container can).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       # Keeps admin sessions valid across restarts.
