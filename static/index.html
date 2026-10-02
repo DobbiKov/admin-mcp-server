@@ -24,6 +24,11 @@
   [x-cloak] { display: none !important; }
   header { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
   .bar { max-width: 1000px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .env-badge { margin-left: 10px; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700;
+               letter-spacing: .06em; text-transform: uppercase; color: #fff; background: #d97706; }
+  body[data-env="prod"] .env-badge { background: var(--err); }
+  body[data-env]:not([data-env="prod"]) header { border-top: 4px solid #d97706; }
+  body[data-env="prod"] header { border-top: 4px solid var(--err); }
   .brand { font-weight: 700; letter-spacing: .2px; }
   .brand::before { content: ""; display: inline-block; width: 10px; height: 10px; background: var(--accent);
                    border-radius: 2px; margin-right: 8px; }
@@ -118,11 +123,12 @@
   .bridge span { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 </style>
 </head>
-<body x-data="app()" x-cloak>  <!-- Alpine calls init() itself; do not add x-init="init()" (it registers listeners twice) -->
+<body x-data="app()" x-cloak :data-env="env">  <!-- Alpine calls init() itself; do not add x-init="init()" (it registers listeners twice) -->
 
 <header x-show="view !== 'loading' && view !== 'login'">
   <div class="bar">
     <span class="brand" x-text="t('title')"></span>
+    <span class="env-badge" x-show="env" x-text="env"></span>
     <nav>
       <a :class="{on: view==='list' || view==='edit'}" @click="location.hash='#/'" x-text="t('tools')"></a>
       <a :class="{on: view==='vars'}" @click="location.hash='#/variables'" x-text="t('variables')"></a>
@@ -158,6 +164,7 @@
         <input type="file" accept=".json,application/json" x-ref="importFile" style="display:none" @change="importFile($event)">
         <button @click="$refs.importFile.click()" x-text="t('import')"></button>
         <a href="/admin/api/export" download="tools.json"><button x-text="t('export')"></button></a>
+        <a href="/admin/api/export.py" download="mcp_server.py"><button x-text="t('exportPy')"></button></a>
         <button class="primary" @click="newTool()" x-text="'+ ' + t('newTool')"></button>
       </div>
     </div>
@@ -413,7 +420,7 @@ const I18N = {
     title: 'Admin des outils MCP', tools: 'Outils', variables: 'Variables', logout: 'Déconnexion',
     loginSub: 'Connexion à l’administration', password: 'Mot de passe', signIn: 'Se connecter',
     toolsSub: 'Chaque outil est appelable par le modèle. Les changements sont actifs immédiatement.',
-    export: 'Exporter JSON', import: 'Importer JSON', newTool: 'Nouvel outil', noTools: 'Aucun outil. Créez le premier.',
+    export: 'Exporter JSON', exportPy: 'Exporter le code Python', import: 'Importer JSON', newTool: 'Nouvel outil', noTools: 'Aucun outil. Créez le premier.',
     active: 'Actif', name: 'Nom', description: 'Description', duplicate: 'Dupliquer', delete: 'Supprimer',
     editSub: 'Renseignez l’outil, testez-le, puis enregistrez : il devient disponible sans redémarrage.',
     cancel: 'Annuler', save: 'Enregistrer', basics: 'Général',
@@ -449,7 +456,7 @@ const I18N = {
     title: 'MCP tools admin', tools: 'Tools', variables: 'Variables', logout: 'Sign out',
     loginSub: 'Sign in to the admin', password: 'Password', signIn: 'Sign in',
     toolsSub: 'Each tool can be called by the model. Changes go live immediately.',
-    export: 'Export JSON', import: 'Import JSON', newTool: 'New tool', noTools: 'No tools yet. Create the first one.',
+    export: 'Export JSON', exportPy: 'Export Python code', import: 'Import JSON', newTool: 'New tool', noTools: 'No tools yet. Create the first one.',
     active: 'Active', name: 'Name', description: 'Description', duplicate: 'Duplicate', delete: 'Delete',
     editSub: 'Fill in the tool, test it, then save: it is available without a restart.',
     cancel: 'Cancel', save: 'Save', basics: 'General',
@@ -480,7 +487,7 @@ const PLACEHOLDER = /^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/;
 
 function app() {
   return {
-    view: 'loading', lang: 'fr', loginRequired: false, password: '', busy: false,
+    view: 'loading', env: '', lang: 'fr', loginRequired: false, password: '', busy: false,
     tools: [], variables: {}, defaults: {instruction: ''}, varRows: [], edit: null, isNew: false, origName: null,
     testArgs: {}, testResult: null, toast: {msg: '', err: false}, _prefill: null, _toastTimer: null,
 
@@ -513,6 +520,8 @@ function app() {
       try {
         const me = await this.api('GET', '/me');
         this.loginRequired = me.login_required;
+        this.env = me.env || '';
+        document.title += ' [' + this.env.toUpperCase() + ']';
         if (!me.authenticated) { this.view = 'login'; return; }
       } catch (e) { this.say(e.message, true); return; }
       this.route();

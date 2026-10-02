@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 
+from codegen import generate_python
 from reloader import ToolReloader
 from store import Store
 from tool_factory import INSTRUCTION, ToolDefinitionError, coerce_args, send, validate
@@ -73,7 +74,11 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
     @app.get("/api/me")
     def me(request: Request):
         password = os.environ.get("ADMIN_PASSWORD")
-        return {"login_required": bool(password), "authenticated": (not password) or _session_valid(request)}
+        return {
+            "login_required": bool(password),
+            "authenticated": (not password) or _session_valid(request),
+            "env": os.environ.get("APP_ENV", "prod").strip().lower() or "prod",
+        }
 
     @app.post("/api/login")
     def login(body: dict, request: Request, response: Response):
@@ -232,5 +237,12 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
     @app.get("/api/export", dependencies=[api])
     def export():
         return store.export_config()
+
+    @app.get("/api/export.py", dependencies=[api])
+    def export_python():
+        return Response(
+            generate_python(store.export_config()), media_type="text/x-python",
+            headers={"Content-Disposition": 'attachment; filename="mcp_server.py"'},
+        )
 
     return app

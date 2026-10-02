@@ -12,7 +12,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY server.py admin_api.py notifier.py reloader.py store.py tool_factory.py tools.json ./
+COPY server.py admin_api.py codegen.py notifier.py reloader.py store.py tool_factory.py tools.json ./
 COPY static ./static
 
 # Run as an unprivileged user; /data is the only writable place (database + logs).
