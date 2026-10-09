@@ -8,6 +8,8 @@ Saving a tool makes it available to MCP clients immediately, with no restart.
 - Admin site: `http://<host>:4000/admin/`
 - Admin REST API docs: `http://<host>:4000/admin/docs`
 
+How the pieces fit together (admin, database, MCP server, client, target APIs): see [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Quick start
 
 ### Docker (recommended)
