@@ -340,15 +340,15 @@
                 <template x-if="r.mode === 'param'">
                   <select x-model="r.value">
                     <option value="" x-text="t('choose')"></option>
-                    <template x-for="p in edit.params.filter(p => p.name)" :key="p.name"><option :value="p.name" x-text="p.name"></option></template>
-                    <template x-if="r.value && !edit.params.some(p => p.name === r.value)"><option :value="r.value" x-text="r.value + ' ⚠'"></option></template>
+                    <template x-for="p in edit.params.filter(p => p.name)" :key="p.name"><option :value="p.name" :selected="p.name === r.value" x-text="p.name"></option></template>
+                    <template x-if="r.value && !edit.params.some(p => p.name === r.value)"><option :value="r.value" selected x-text="r.value + ' ⚠'"></option></template>
                   </select>
                 </template>
                 <template x-if="r.mode === 'var'">
                   <select x-model="r.value">
                     <option value="" x-text="t('choose')"></option>
-                    <template x-for="v in Object.keys(variables)" :key="v"><option :value="v" x-text="v"></option></template>
-                    <template x-if="r.value && !(r.value in variables)"><option :value="r.value" x-text="r.value + ' ⚠'"></option></template>
+                    <template x-for="v in Object.keys(variables)" :key="v"><option :value="v" :selected="v === r.value" x-text="v"></option></template>
+                    <template x-if="r.value && !(r.value in variables)"><option :value="r.value" selected x-text="r.value + ' ⚠'"></option></template>
                   </select>
                 </template>
               </div>
