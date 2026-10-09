@@ -139,7 +139,7 @@ def _tool_source(defn: dict, variables: dict) -> str:
     optional = {p["name"] for p in params if not p.get("required")}
     names = ", ".join(f"{p['name']}={{{p['name']}}}" for p in params)
 
-    http = defn.get("http", {})
+    http = defn.get("http") or {}
     method = http.get("method", "GET").upper()
     headers = http.get("headers") or {}
     query = http.get("query") or {}
@@ -162,6 +162,10 @@ def _tool_source(defn: dict, variables: dict) -> str:
     lines.append("")
     lines.append(f'    logger.info(f"Appel à {defn["name"]}: {names}")'.replace('{defn["name"]}', defn["name"]))
     lines.append("")
+
+    if not http:  # no HTTP request configured: the tool only returns its phrase/instruction
+        lines.append('    return ""')
+        return "\n".join(lines)
 
     call_args = []
     if has_body:

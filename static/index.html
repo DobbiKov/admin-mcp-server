@@ -194,7 +194,7 @@
               </td>
               <td class="name mono" @click="location.hash='#/tool/' + encodeURIComponent(tl.name)"><span x-text="tl.name"></span><span class="badge-off" x-show="tl.enabled === false" x-text="t('disabled')"></span></td>
               <td class="desc"><div x-text="tl.description" :title="tl.description"></div></td>
-              <td><span class="method" x-text="tl.http.method || 'GET'"></span></td>
+              <td><span class="method" x-text="tl.http ? (tl.http.method || 'GET') : '—'"></span></td>
               <td style="text-align:right; white-space:nowrap">
                 <button class="ghost" @click="duplicate(tl)" x-text="t('duplicate')"></button>
                 <button class="ghost danger" @click="remove(tl)" x-text="t('delete')"></button>
@@ -296,6 +296,13 @@
         <div><b x-text="t('zoneHttp')"></b><small x-text="t('zoneHttpSub')"></small></div>
       </div>
       <div class="card">
+        <label class="row" style="gap:8px; cursor:pointer; margin:0">
+          <input type="checkbox" x-model="edit.useHttp"> <b x-text="t('useHttp')"></b>
+        </label>
+      </div>
+      <template x-if="edit.useHttp">
+      <div>
+      <div class="card">
         <h2 x-text="t('request')"></h2>
         <div class="row" style="align-items:flex-start">
           <div style="width:120px">
@@ -357,6 +364,8 @@
           </template>
         </div>
       </template>
+      </div>
+      </template>
 
       </div>
 
@@ -379,9 +388,11 @@
             <template x-if="testResult.error"><div class="status bad" x-text="testResult.error"></div></template>
             <template x-if="!testResult.error">
               <div>
+                <template x-if="testResult.request">
                 <div><span class="status" :class="testResult.ok ? 'ok' : 'bad'" x-text="testResult.status"></span>
                   <span class="mono" x-text="testResult.request.method + ' ' + testResult.request.url"></span></div>
-                <pre x-text="testResult.requestText"></pre>
+                </template>
+                <pre x-show="testResult.request" x-text="testResult.requestText"></pre>
                 <pre x-text="testResult.pretty"></pre>
               </div>
             </template>
@@ -440,7 +451,7 @@ const I18N = {
     paramsHint: 'Les valeurs que le modèle fournit lors de l’appel.', noParams: 'Aucun paramètre.',
     paramName: 'nom', paramDesc: 'description (lue par le modèle)', optional: 'Optionnel', required: 'Obligatoire',
     tString: 'Texte', tInteger: 'Entier', tNumber: 'Nombre', tBoolean: 'Booléen',
-    request: 'Requête HTTP', method: 'Méthode', insert: 'Insérer :',
+    request: 'Requête HTTP', useHttp: 'Effectuer une requête HTTP', method: 'Méthode', insert: 'Insérer :',
     headers: 'En-têtes', headersHint: 'En-têtes HTTP envoyés avec la requête.',
     query: 'Paramètres d’URL', queryHint: 'Ajoutés à l’URL après « ? ». Un paramètre optionnel non fourni est omis.',
     body: 'Corps (JSON)', bodyHint: 'Les champs du corps de la requête. Un champ dont le paramètre n’est pas fourni est omis.',
@@ -476,7 +487,7 @@ const I18N = {
     paramsHint: 'Values the model provides when calling the tool.', noParams: 'No parameters.',
     paramName: 'name', paramDesc: 'description (read by the model)', optional: 'Optional', required: 'Required',
     tString: 'Text', tInteger: 'Integer', tNumber: 'Number', tBoolean: 'Boolean',
-    request: 'HTTP request', method: 'Method', insert: 'Insert:',
+    request: 'HTTP request', useHttp: 'Make an HTTP request', method: 'Method', insert: 'Insert:',
     headers: 'Headers', headersHint: 'HTTP headers sent with the request.',
     query: 'URL parameters', queryHint: 'Appended to the URL after “?”. An optional parameter that is not provided is left out.',
     body: 'Body (JSON)', bodyHint: 'Fields of the request body. A field whose parameter is not provided is left out.',
@@ -636,7 +647,7 @@ function app() {
       return {
         name: d.name, description: d.description || '', source_phrase: d.source_phrase || '', instruction: d.instruction || '', enabled: d.enabled !== false,
         params: (d.params || []).map(p => ({name: p.name, type: p.type || 'string', required: !!p.required, description: p.description || ''})),
-        method: (http.method || 'GET').toUpperCase(), url: http.url || '',
+        useHttp: !!d.http, method: (http.method || 'GET').toUpperCase(), url: http.url || '',
         headers: rows(http.headers), query: rows(http.query), body: rows(http.body),
       };
     },
@@ -646,11 +657,11 @@ function app() {
         name: e.name.trim(), description: e.description.trim(), enabled: e.enabled,
         params: e.params.filter(p => p.name.trim()).map(p => ({
           name: p.name.trim(), type: p.type, required: p.required === true || p.required === 'true', description: p.description.trim() })),
-        http: {method: e.method, url: e.url.trim(), headers: obj(e.headers), query: obj(e.query)},
       };
+      if (e.useHttp) d.http = {method: e.method, url: e.url.trim(), headers: obj(e.headers), query: obj(e.query)};
       if (e.source_phrase.trim()) d.source_phrase = e.source_phrase.trim();
       if (e.instruction.trim()) d.instruction = e.instruction.trim();
-      if (e.method !== 'GET' && e.body.some(r => r.key.trim())) d.http.body = obj(e.body);
+      if (e.useHttp && e.method !== 'GET' && e.body.some(r => r.key.trim())) d.http.body = obj(e.body);
       return d;
     },
 
@@ -671,7 +682,7 @@ function app() {
         const r = await this.api('POST', '/test', {definition: this.toDefinition(), args: this.testArgs});
         let pretty = r.text; try { pretty = JSON.stringify(JSON.parse(r.text), null, 2); } catch (e) {}
         const req = r.request;
-        this.testResult = {...r, pretty, requestText: JSON.stringify({query: req.query, body: req.body}, null, 2)};
+        this.testResult = {...r, pretty, requestText: req ? JSON.stringify({query: req.query, body: req.body}, null, 2) : ''};
       } catch (e) { this.testResult = {error: e.message}; }
       this.busy = false;
     },

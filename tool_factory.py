@@ -94,11 +94,12 @@ def validate(defn: dict, variables: dict) -> None:
         if p.get("type", "string") not in TYPE_MAP:
             raise ToolDefinitionError(f"{name}: unknown type {p.get('type')!r}")
 
-    http = defn.get("http", {})
-    if http.get("method", "GET").upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-        raise ToolDefinitionError(f"{name}: unsupported HTTP method")
-    if not http.get("url"):
-        raise ToolDefinitionError(f"{name}: url is required")
+    http = defn.get("http") or {}
+    if http:  # the HTTP request is optional; when present it must be complete
+        if http.get("method", "GET").upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            raise ToolDefinitionError(f"{name}: unsupported HTTP method")
+        if not http.get("url"):
+            raise ToolDefinitionError(f"{name}: url is required")
 
     used = _placeholders(http)
     unknown = used - set(names) - set(variables)
@@ -156,8 +157,15 @@ def build_request(defn: dict, variables: dict, args: dict) -> dict:
     return {"method": method, "url": url, "query": query, "body": body, "kwargs": kwargs}
 
 
+def has_request(defn: dict) -> bool:
+    """True when the tool is configured to call an HTTP API (the `http` block is optional)."""
+    return bool(defn.get("http"))
+
+
 def send(defn: dict, variables: dict, args: dict, timeout: int = 30) -> dict:
     """Perform the HTTP call and return request + response details (raises on network errors)."""
+    if not has_request(defn):
+        return {"request": None, "status": None, "ok": True, "text": ""}
     req = build_request(defn, variables, args)
     logger.info("API %s %s query=%s body=%s", req["method"], req["url"], req["query"], req["body"])
     resp = requests.request(req["method"], req["url"], timeout=timeout, **req["kwargs"])
@@ -171,6 +179,8 @@ def send(defn: dict, variables: dict, args: dict, timeout: int = 30) -> dict:
 
 
 def execute_http(defn: dict, variables: dict, args: dict, timeout: int = 30) -> str:
+    if not has_request(defn):
+        return ""
     try:
         r = send(defn, variables, args, timeout)
     except ToolDefinitionError as e:
