@@ -45,7 +45,7 @@ flowchart TB
 | `store.py` | SQLite persistence (`tools`, `variables`). Seeds an empty DB from `tools.json`. |
 | `reloader.py` | Diffs stored config against registered tools and applies add/update/remove. If any definition is invalid, nothing changes. |
 | `tool_factory.py` | Validates a definition, resolves `{{param}}` / `{{VARIABLE}}`, makes the HTTP call, wraps the result. |
-| `notifier.py` | Pushes `tools/list_changed` to connected clients after a reload (FastMCP 2.x). |
+| `notifier.py` | Tells connected clients the tool list changed after a reload: `subscriptions/listen` streams (2026-07-28 protocol) and per-session notifications (older protocols). |
 | `codegen.py` | Generates a standalone FastMCP server file from the stored tools (`/admin/api/export.py`). |
 | `static/index.html` | The admin UI. |
 

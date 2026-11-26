@@ -10,3 +10,6 @@ tools.json
 *.tar.gz
 
 .env
+
+.venv/
+.pytest_cache/

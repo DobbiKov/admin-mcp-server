@@ -83,13 +83,8 @@ class ToolReloader:
             return result
 
     def _remove(self, name: str) -> None:
-        """Unregister a tool. Raises if FastMCP could not do it.
-
-        FastMCP 2.x: mcp.remove_tool(name). FastMCP 3+/4: mcp.local_provider.remove_tool(name).
-        """
-        provider = getattr(self.mcp, "local_provider", None)
-        remover = provider.remove_tool if provider is not None else self.mcp.remove_tool
-        remover(name)
+        """Unregister a tool. Raises if FastMCP could not do it."""
+        self.mcp.local_provider.remove_tool(name)
         self._registered.pop(name, None)
 
     def live_tools(self) -> list[str]:

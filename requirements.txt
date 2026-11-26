@@ -1,4 +1,4 @@
-fastmcp>=4.0,<5
+fastmcp>=4.2.6,<5
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
 requests>=2.32,<3

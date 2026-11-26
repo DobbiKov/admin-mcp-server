@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -36,13 +38,20 @@ def build_app(db_file: Path = DB_FILE) -> FastAPI:
         name="MonServeurMCP",
         instructions="Description du rôle de ce serveur pour le LLM client.",
     )
-    notifier = ToolListNotifier()
+    notifier = ToolListNotifier(mcp)
     mcp.add_middleware(notifier)
     reloader = ToolReloader(mcp, store.export_config, on_change=notifier.notify)
     logger.info("Initial load: %s", reloader.reload())
 
     mcp_app = mcp.http_app(path="/mcp", transport="streamable-http")
-    app = FastAPI(lifespan=mcp_app.lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        notifier.bind_loop(asyncio.get_running_loop())  # admin edits can notify before any MCP request
+        async with mcp_app.lifespan(app):
+            yield
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     # The MCP app is mounted at "/" and would 404 these before Starlette's slash redirect applies.
     @app.get("/", include_in_schema=False)

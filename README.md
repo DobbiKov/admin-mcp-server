@@ -231,11 +231,24 @@ Dockerfile, docker-compose.yml, requirements.txt, .dockerignore
 example.py        The original hand-written server this project generalises
 ```
 
-## FastMCP versions
+## FastMCP version
 
-The code works with FastMCP 2.12 (what the Docker image installs, see `requirements.txt`) and with FastMCP 4.x. Both were tested for add, edit, disable and delete.
-FastMCP 4 is stateless: the server cannot push `tools/list_changed`, so a client sees a changed tool list the next time it lists tools (in MCP Inspector, click **List Tools** or reconnect).
-FastMCP 2.x sends the notification to connected clients.
+The server requires FastMCP 4 (tested with 4.2.6, see `requirements.txt`).
+
+After an admin change, connected clients are told the tool list changed, whichever protocol they use:
+- **Clients on the 2026-07-28 protocol** receive it on their `subscriptions/listen` stream.
+- **Clients on older protocols** (2025-11-25 and before) receive `notifications/tools/list_changed` on their session.
+
+A client that does neither sees the new list the next time it lists tools (in MCP Inspector, click **List Tools** or reconnect).
+
+## Tests
+
+End-to-end tests start the real server on a random port with a temporary database, then use the admin API and an MCP client against it:
+
+```bash
+pip install pytest
+python -m pytest tests -q -o pythonpath=.
+```
 
 ## Troubleshooting
 
