@@ -11,12 +11,14 @@
     --accent: #c8102e; --accent-ink: #fff; --ok: #12805c; --err: #b42318; --code: #f1f3f6;
     --mcp: #4f46e5; --mcp-bg: #f0efff; --mcp-line: #d5d2fb;
     --http: #0f766e; --http-bg: #ebf7f5; --http-line: #bfe3de;
+    --ui: #b45309; --ui-bg: #fff7ed; --ui-line: #f6d6b3;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #14171c; --card: #1c2027; --ink: #e8ebf0; --muted: #98a2b3; --line: #2c323c;
             --accent: #ef4a5f; --accent-ink: #14171c; --ok: #3ccf9b; --err: #ff8a80; --code: #12151a;
             --mcp: #8b85ff; --mcp-bg: #1b1a33; --mcp-line: #33306b;
-            --http: #3dc9b8; --http-bg: #12262a; --http-line: #21474a; }
+            --http: #3dc9b8; --http-bg: #12262a; --http-line: #21474a;
+            --ui: #f5a524; --ui-bg: #2a2012; --ui-line: #574119; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
@@ -119,6 +121,12 @@
   .zone .card { border-color: var(--zl); }
   .zone-mcp  { --zc: var(--mcp);  --zb: var(--mcp-bg);  --zl: var(--mcp-line); }
   .zone-http { --zc: var(--http); --zb: var(--http-bg); --zl: var(--http-line); }
+  .zone-ui   { --zc: var(--ui);   --zb: var(--ui-bg);   --zl: var(--ui-line); margin-top: 16px; }
+  .badge-view { font: 600 11px system-ui, sans-serif; margin-left: 8px; padding: 1px 7px; border-radius: 99px;
+                color: var(--ui); border: 1px solid var(--ui-line); background: var(--ui-bg); }
+  .preview-box { resize: vertical; overflow: hidden; height: 380px; min-height: 160px; margin-top: 8px;
+                 border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .preview-box iframe { width: 100%; height: 100%; border: 0; display: block; }
   .zone-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   .zone-badge { flex: none; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: #fff; background: var(--zc);
                 padding: 3px 9px; border-radius: 5px; }
@@ -192,7 +200,7 @@
               <td>
                 <label class="switch"><input type="checkbox" :checked="tl.enabled !== false" @change="toggle(tl, $event.target.checked)"><span></span></label>
               </td>
-              <td class="name mono" @click="location.hash='#/tool/' + encodeURIComponent(tl.name)"><span x-text="tl.name"></span><span class="badge-off" x-show="tl.enabled === false" x-text="t('disabled')"></span></td>
+              <td class="name mono" @click="location.hash='#/tool/' + encodeURIComponent(tl.name)"><span x-text="tl.name"></span><span class="badge-off" x-show="tl.enabled === false" x-text="t('disabled')"></span><span class="badge-view" x-show="tl.ui && tl.ui.view" x-text="tl.ui ? viewLabel(tl.ui.view) : ''"></span></td>
               <td class="desc"><div x-text="tl.description" :title="tl.description"></div></td>
               <td><span class="method" x-text="tl.http ? (tl.http.method || 'GET') : '—'"></span></td>
               <td style="text-align:right; white-space:nowrap">
@@ -369,6 +377,47 @@
 
       </div>
 
+      <div class="zone zone-ui">
+      <div class="zone-head">
+        <span class="zone-badge">UI</span>
+        <div><b x-text="t('zoneUi')"></b><small x-text="t('zoneUiSub')"></small></div>
+      </div>
+      <div class="card">
+        <div class="field">
+          <label class="f" x-text="t('view')"></label>
+          <select x-model="edit.ui.view">
+            <option value="" x-text="t('noView')"></option>
+            <template x-for="v in views" :key="v.name">
+              <option :value="v.name" :selected="v.name === edit.ui.view" x-text="viewLabel(v.name)"></option>
+            </template>
+          </select>
+          <p class="hint" x-text="currentView() ? currentView().description[lang] : t('viewHint')"></p>
+        </div>
+        <template x-if="currentView()">
+          <div>
+            <div class="field">
+              <label class="f" x-text="t('dataPath')"></label>
+              <input type="text" class="mono" x-model="edit.ui.data_path" placeholder="items">
+              <p class="hint" x-text="t('dataPathHint')"></p>
+            </div>
+            <template x-for="key in Object.keys(currentView().options)" :key="edit.ui.view + ':' + key">
+              <div class="field">
+                <label class="f" x-text="currentView().options[key].label[lang] || key"></label>
+                <template x-if="currentView().options[key].type === 'list'">
+                  <textarea class="mono" style="min-height:70px" x-model="edit.ui.options[key]"></textarea>
+                </template>
+                <template x-if="currentView().options[key].type !== 'list'">
+                  <input type="text" x-model="edit.ui.options[key]">
+                </template>
+                <p class="hint" x-show="currentView().options[key].hint" x-text="currentView().options[key].hint ? currentView().options[key].hint[lang] : ''"></p>
+              </div>
+            </template>
+            <p class="hint" style="margin:0" x-text="t('uiSecretsHint')"></p>
+          </div>
+        </template>
+      </div>
+      </div>
+
       <div class="card" style="margin-top:16px">
         <h2 x-text="t('test')"></h2>
         <p class="hint" style="margin:-6px 0 12px" x-text="t('testHint')"></p>
@@ -394,6 +443,18 @@
                 </template>
                 <pre x-show="testResult.request" x-text="testResult.requestText"></pre>
                 <pre x-text="testResult.pretty"></pre>
+                <template x-if="testResult.ui">
+                  <div style="margin-top:14px">
+                    <div class="row between">
+                      <b x-text="t('preview') + ' — ' + viewLabel(testResult.ui.view)"></b>
+                      <button class="ghost" @click="previewTheme = previewTheme === 'dark' ? 'light' : 'dark'; renderPreview()"
+                              x-text="t('theme') + ' : ' + t(previewTheme)"></button>
+                    </div>
+                    <!-- renderPreview() puts a fresh sandboxed iframe here (binding srcdoc does not always repaint) -->
+                    <div class="preview-box" x-init="$nextTick(() => mountPreview())"></div>
+                    <p class="hint" x-text="t('previewHint')"></p>
+                  </div>
+                </template>
               </div>
             </template>
           </div>
@@ -433,6 +494,11 @@ const I18N = {
     zoneMcp: 'Côté modèle', zoneMcpSub: 'Ce que le modèle voit : nom, description et paramètres de l’outil.',
     zoneHttp: 'Côté serveur', zoneHttpSub: 'L’appel envoyé à l’API quand le modèle utilise l’outil.',
     bridge: 'Les paramètres du modèle alimentent la requête :',
+    zoneUi: 'Affichage', zoneUiSub: 'Optionnel : une vue (MCP Apps) qui affiche le résultat à l’utilisateur dans les clients compatibles. Le modèle reçoit toujours le texte.',
+    view: 'Vue', noView: '— aucune (texte seulement) —', viewHint: 'Sans vue, les clients affichent la réponse du modèle comme aujourd’hui.',
+    dataPath: 'Chemin des données', dataPathHint: 'Partie de la réponse JSON donnée à la vue, ex. items ou resultat.liste. Vide = toute la réponse.',
+    uiSecretsHint: 'Les options peuvent utiliser les paramètres ({{nom}}) mais pas les variables : la page est lisible par l’utilisateur.',
+    preview: 'Aperçu', previewHint: 'Aperçu avec la réponse ci-dessus. Les clients MCP affichent la même page.', theme: 'Thème', light: 'clair', dark: 'sombre',
     disabled: 'Désactivé', offHint: 'Outil désactivé : conservé en base, mais non exposé aux clients MCP. Réactivez-le pour le rendre disponible.',
     toggledOn: 'Outil activé', toggledOff: 'Outil désactivé (non exposé)',
     instruction: 'Instruction pour le modèle', useDefault: 'Utiliser l’instruction par défaut',
@@ -469,6 +535,11 @@ const I18N = {
     zoneMcp: 'Model side', zoneMcpSub: 'What the model sees: the tool’s name, description and parameters.',
     zoneHttp: 'Server side', zoneHttpSub: 'The call sent to the API when the model uses the tool.',
     bridge: 'The model’s parameters feed the request:',
+    zoneUi: 'Display', zoneUiSub: 'Optional: a view (MCP Apps) that shows the result to the user in clients that support it. The model still gets the text.',
+    view: 'View', noView: '— none (text only) —', viewHint: 'Without a view, clients show the model’s answer as they do today.',
+    dataPath: 'Data path', dataPathHint: 'Part of the JSON response given to the view, e.g. items or result.list. Empty = the whole response.',
+    uiSecretsHint: 'Options may use parameters ({{name}}) but not variables: the page can be read by the user.',
+    preview: 'Preview', previewHint: 'Preview with the response above. MCP clients show the same page.', theme: 'Theme', light: 'light', dark: 'dark',
     disabled: 'Disabled', offHint: 'Tool disabled: kept in the database but not exposed to MCP clients. Enable it to make it available.',
     toggledOn: 'Tool enabled', toggledOff: 'Tool disabled (not exposed)',
     instruction: 'Instruction for the model', useDefault: 'Use the default instruction',
@@ -510,6 +581,7 @@ function app() {
     view: 'loading', env: '', lang: 'fr', loginRequired: false, password: '', busy: false,
     tools: [], variables: {}, defaults: {instruction: ''}, varRows: [], edit: null, isNew: false, origName: null,
     testArgs: {}, testResult: null, toast: {msg: '', err: false}, _prefill: null, _toastTimer: null,
+    views: [], previewHtml: '', previewTheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
 
     t(k) { return (I18N[this.lang] && I18N[this.lang][k]) || k; },
     toggleLang() { this.lang = this.lang === 'fr' ? 'en' : 'fr'; try { localStorage.setItem('lang', this.lang); } catch (e) {} },
@@ -560,6 +632,7 @@ function app() {
       try {
         this.variables = await this.api('GET', '/variables');
         this.defaults = await this.api('GET', '/defaults');
+        if (!this.views.length) this.views = await this.api('GET', '/views');
         if (h === 'variables') {
           this.varRows = Object.entries(this.variables).map(([key, value]) => ({key, value}));
           this.view = 'vars';
@@ -613,7 +686,57 @@ function app() {
       this.edit = defn ? this.fromDefinition(defn) : this.fromDefinition({
         name: '', description: '', params: [], http: {method: 'GET', url: '', headers: {'Content-Type': 'application/json; charset=utf-8'}},
       });
-      this.testArgs = {}; this.testResult = null; this.view = 'edit';
+      this.testArgs = {}; this.testResult = null; this.previewHtml = ''; this.view = 'edit';
+    },
+
+    // ---- views (MCP Apps)
+    viewLabel(name) { const v = this.views.find(v => v.name === name); return v ? (v.label[this.lang] || name) : name; },
+    currentView() { return this.edit && this.views.find(v => v.name === this.edit.ui.view) || null; },
+    uiFromDefinition(ui) {
+      // One flat options object for every view, so switching views keeps shared fields (title...).
+      const options = {};
+      for (const v of this.views) for (const k of Object.keys(v.options)) options[k] = '';
+      for (const [k, val] of Object.entries((ui && ui.options) || {})) options[k] = Array.isArray(val) ? val.join('\n') : String(val ?? '');
+      return {view: (ui && ui.view) || '', data_path: (ui && ui.data_path) || '', options};
+    },
+    uiToDefinition(e) {
+      const v = this.views.find(v => v.name === e.ui.view);
+      if (!v) return null;
+      const ui = {view: v.name}, options = {};
+      if (e.ui.data_path.trim()) ui.data_path = e.ui.data_path.trim();
+      for (const [k, spec] of Object.entries(v.options)) {
+        const raw = String(e.ui.options[k] ?? '');
+        if (spec.type === 'list') {
+          const items = raw.split('\n').map(s => s.trim()).filter(Boolean);
+          if (items.length) options[k] = items;
+        } else if (raw.trim()) options[k] = raw.trim();
+      }
+      if (Object.keys(options).length) ui.options = options;
+      return ui;
+    },
+    async renderPreview() {
+      if (!this.testResult || !this.testResult.ui) { this.previewHtml = ''; return; }
+      try {
+        const r = await this.api('POST', '/views/preview', {
+          payload: this.testResult.ui,
+          context: {theme: this.previewTheme, locale: this.lang === 'fr' ? 'fr-FR' : 'en-GB'},
+        });
+        this.previewHtml = r.html;
+        await this.$nextTick();
+        this.mountPreview();
+      } catch (e) { this.say(e.message, true); }
+    },
+    mountPreview() {
+      // A new iframe per render: sandboxed (no allow-same-origin), so the view's code cannot reach this page.
+      const box = document.querySelector('.preview-box');
+      if (!box || !this.previewHtml) return;
+      // Views have a transparent background (the client's shows through): match the previewed theme.
+      box.style.background = this.previewTheme === 'dark' ? '#1c2027' : '#ffffff';
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.title = this.t('preview');
+      frame.srcdoc = this.previewHtml;
+      box.replaceChildren(frame);
     },
     sections() { return this.edit.method === 'GET' ? [{k: 'headers'}, {k: 'query'}] : [{k: 'headers'}, {k: 'query'}, {k: 'body'}]; },
     placeholderNames() { return [...this.edit.params.map(p => p.name).filter(Boolean), ...Object.keys(this.variables)]; },
@@ -649,6 +772,7 @@ function app() {
         params: (d.params || []).map(p => ({name: p.name, type: p.type || 'string', required: !!p.required, description: p.description || ''})),
         useHttp: !!d.http, method: (http.method || 'GET').toUpperCase(), url: http.url || '',
         headers: rows(http.headers), query: rows(http.query), body: rows(http.body),
+        ui: this.uiFromDefinition(d.ui),
       };
     },
     toDefinition() {
@@ -662,6 +786,8 @@ function app() {
       if (e.source_phrase.trim()) d.source_phrase = e.source_phrase.trim();
       if (e.instruction.trim()) d.instruction = e.instruction.trim();
       if (e.useHttp && e.method !== 'GET' && e.body.some(r => r.key.trim())) d.http.body = obj(e.body);
+      const ui = this.uiToDefinition(e);
+      if (ui) d.ui = ui;
       return d;
     },
 
@@ -683,6 +809,7 @@ function app() {
         let pretty = r.text; try { pretty = JSON.stringify(JSON.parse(r.text), null, 2); } catch (e) {}
         const req = r.request;
         this.testResult = {...r, pretty, requestText: req ? JSON.stringify({query: req.query, body: req.body}, null, 2) : ''};
+        await this.renderPreview();
       } catch (e) { this.testResult = {error: e.message}; }
       this.busy = false;
     },

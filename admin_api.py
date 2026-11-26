@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from codegen import generate_python
 from reloader import ToolReloader
 from store import Store
-from tool_factory import INSTRUCTION, ToolDefinitionError, coerce_args, send, validate
+import view_factory
+from tool_factory import INSTRUCTION, ToolDefinitionError, coerce_args, send, ui_payload, validate
 
 logger = logging.getLogger(__name__)
 
@@ -162,16 +163,47 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
     # ----------------------------------------------------------------- misc
     @app.post("/api/test", dependencies=[api])
     def test_tool(body: dict):
-        """Run an (unsaved) definition with sample values; returns request sent + raw response."""
+        """Run an (unsaved) definition with sample values; returns request sent + raw response.
+
+        With a view (`ui`), also returns `ui`: exactly what the page would receive.
+        """
         defn, args = body.get("definition", {}), body.get("args", {})
         variables = store.get_variables()
         validate(defn, variables)
+        coerced = coerce_args(defn, args)
         try:
-            return send(defn, variables, coerce_args(defn, args))
+            result = send(defn, variables, coerced)
         except ToolDefinitionError:
             raise
         except Exception as e:
             raise HTTPException(502, f"Request failed: {e}")
+        if defn.get("ui"):
+            outcome = {"ok": result["ok"], "text": result["text"],
+                       "error": None if result["ok"] else f"API error {result['status']}"}
+            result["ui"] = ui_payload(defn, coerced, outcome)
+        return result
+
+    # ---------------------------------------------------------------- views
+    @app.get("/api/views", dependencies=[api])
+    def list_views():
+        """Built-in views a tool can show its result in, with the options each one accepts."""
+        return view_factory.list_views()
+
+    @app.post("/api/views/preview", dependencies=[api])
+    def preview_view(body: dict):
+        """HTML of a view with data injected, for the admin's sandboxed preview iframe."""
+        payload = body.get("payload")
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "payload must be an object (the `ui` field of /api/test)")
+        try:
+            html = view_factory.preview_html(
+                str(body.get("view") or payload.get("view") or ""), payload,
+                context=body.get("context") if isinstance(body.get("context"), dict) else None,
+                args=payload.get("args") if isinstance(payload.get("args"), dict) else None,
+            )
+        except view_factory.ViewError as e:
+            raise HTTPException(422, str(e))
+        return {"html": html}
 
     @app.post("/api/reload", dependencies=[api])
     def reload_now():

@@ -235,3 +235,115 @@ def test_codegen_output_runs_on_fastmcp4(base_url, echo_api, tmp_path):
     out = asyncio.run(run())
     assert out["data"]["path"] == "/events?city=paris"
     assert out["phrase"] == "Source: gen"
+
+
+# ------------------------------------------------------------- MCP Apps views
+VIEW_TOOL = {
+    "name": "events_table",
+    "description": "Events shown in a table",
+    "source_phrase": "Source: events",
+    "params": [{"name": "city", "type": "string", "required": True},
+               {"name": "limit", "type": "integer", "required": False}],
+    # The echo API returns {"method", "path", "body"}: body.items is the list the view gets.
+    "http": {"method": "POST", "url": "{{API}}/events",
+             "body": {"items": [{"name": "Concert", "city": "{{city}}"}, {"name": "Expo", "city": "{{city}}"}]}},
+    "ui": {"view": "table", "data_path": "body.items",
+           "options": {"title": "Events in {{city}}", "columns": ["name:Event", "city"]}},
+}
+
+
+async def _tool_and_view(base_url, name):
+    async with Client(f"{base_url}/mcp") as c:
+        tool = {t.name: t for t in await c.list_tools()}[name]
+        uri = tool.meta["ui"]["resourceUri"]
+        contents = await c.read_resource(uri)
+        res = await c.call_tool(name, {"city": "paris"})
+        return tool, uri, contents[0], res
+
+
+def test_view_tool_links_view_and_returns_page_data(base_url, echo_api):
+    import view_factory
+
+    admin(base_url, "PUT", "/variables", json={"API": echo_api})
+    admin(base_url, "POST", "/tools", json=VIEW_TOOL)
+    try:
+        tool, uri, page, res = asyncio.run(_tool_and_view(base_url, "events_table"))
+    finally:
+        admin(base_url, "DELETE", "/tools/events_table")
+
+    # the tool points at the built-in table view, whose address changes with its HTML
+    assert uri == view_factory.view_uri("table")
+    assert uri.startswith("ui://adm/views/table@")
+    # the view is served as an MCP App page that loads the SDK from an allowed domain
+    assert page.mime_type == "text/html;profile=mcp-app"
+    assert "window.adm" in page.text and view_factory.sdk_url() in page.text
+    assert page.meta["ui"]["csp"]["resourceDomains"] == [view_factory.sdk_origin()]
+    # the model's text is unchanged (phrase wrapping included)
+    model = json.loads(res.content[0].text)
+    assert model["phrase"] == "Source: events"
+    assert model["data"]["body"]["items"][0]["city"] == "paris"
+    # the page gets only the selected data, options rendered with the arguments
+    assert res.structured_content == {
+        "view": "table",
+        "data": [{"name": "Concert", "city": "paris"}, {"name": "Expo", "city": "paris"}],
+        "options": {"title": "Events in paris", "columns": ["name:Event", "city"]},
+        "args": {"city": "paris"},
+    }
+
+
+def test_tool_without_view_is_unchanged(base_url):
+    admin(base_url, "POST", "/tools", json={"name": "plain", "description": "x", "params": []})
+    try:
+        tools = asyncio.run(list_tools(base_url))
+        assert "ui" not in (tools["plain"].meta or {})
+    finally:
+        admin(base_url, "DELETE", "/tools/plain")
+
+
+@pytest.mark.parametrize("ui, message", [
+    ({"view": "nope"}, "unknown view"),
+    ({"view": "table", "options": {"colour": "red"}}, "has no option"),
+    ({"view": "table", "options": {"title": "Key {{API}}"}}, "only use the tool's parameters"),
+    ({"view": "table", "options": {"columns": "name"}}, "list of text"),
+    ({"view": "table", "data_path": "a..b"}, "data_path"),
+    ({"view": "table", "extra": 1}, "unknown ui keys"),
+])
+def test_invalid_ui_is_refused(base_url, echo_api, ui, message):
+    admin(base_url, "PUT", "/variables", json={"API": echo_api})
+    r = requests.post(f"{base_url}/admin/api/tools", json={**VIEW_TOOL, "name": "bad_ui", "ui": ui}, timeout=10)
+    assert r.status_code == 422, r.text
+    assert message in r.json()["detail"]
+
+
+def test_missing_data_path_is_reported_to_the_page(base_url, echo_api):
+    admin(base_url, "PUT", "/variables", json={"API": echo_api})
+    tool = {**VIEW_TOOL, "name": "bad_path", "ui": {**VIEW_TOOL["ui"], "data_path": "body.nothing"}}
+    admin(base_url, "POST", "/tools", json=tool)
+    try:
+        _, _, _, res = asyncio.run(_tool_and_view(base_url, "bad_path"))
+    finally:
+        admin(base_url, "DELETE", "/tools/bad_path")
+    assert res.structured_content["data"] is None
+    assert "body.nothing" in res.structured_content["error"]
+
+
+def test_admin_test_and_preview(base_url, echo_api):
+    admin(base_url, "PUT", "/variables", json={"API": echo_api})
+    r = admin(base_url, "POST", "/test", json={"definition": VIEW_TOOL, "args": {"city": "lyon", "limit": "5"}})
+    assert r["ui"]["data"][0] == {"name": "Concert", "city": "lyon"}
+    assert r["ui"]["options"]["title"] == "Events in lyon"
+    assert r["ui"]["args"] == {"city": "lyon", "limit": 5}
+
+    views = admin(base_url, "GET", "/views")
+    assert {v["name"] for v in views} == {"table", "detail"}
+
+    html = admin(base_url, "POST", "/views/preview", json={"payload": r["ui"], "context": {"theme": "dark"}})["html"]
+    assert "window.__ADM_PREVIEW__" in html
+    assert "Events in lyon" in html
+    # injected JSON cannot close the script element
+    evil = {**r["ui"], "options": {"title": "</script><script>alert(1)</script>"}}
+    html = admin(base_url, "POST", "/views/preview", json={"payload": evil})["html"]
+    assert "</script><script>alert(1)" not in html
+
+    bad = requests.post(f"{base_url}/admin/api/views/preview", json={"payload": {"view": "nope"}}, timeout=10)
+    assert bad.status_code == 422

@@ -1,0 +1,101 @@
+<!-- Built-in view "table": a list of objects as a sortable, filterable table.
+     options: title, columns (["path", "path:Label", ...]; empty = automatic), empty_text -->
+<style>
+  .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; cursor: pointer; user-select: none; }
+  th:hover { color: var(--ink); }
+  th .dir { color: var(--accent); margin-left: 4px; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: var(--hover); }
+  .count { font-size: 12px; margin: 8px 2px 0; }
+</style>
+
+<div id="adm-status"></div>
+<h1 id="title" hidden></h1>
+<input id="filter" type="search" hidden>
+<div id="out"></div>
+<p id="count" class="count muted"></p>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const MAX_AUTO_COLUMNS = 8;
+  const L = {
+    fr: { filter: "Filtrer…", empty: "Aucun résultat.", rows: (n, t) => n === t ? `${t} ligne(s)` : `${n} / ${t} ligne(s)` },
+    en: { filter: "Filter…", empty: "No results.", rows: (n, t) => n === t ? `${t} row(s)` : `${n} of ${t} row(s)` },
+  };
+  const lang = () => (String(adm.locale || "en").toLowerCase().startsWith("fr") ? L.fr : L.en);
+
+  let rows = [], columns = [], sort = { col: null, dir: 1 }, query = "";
+
+  function parseColumns(spec, sample) {
+    if (Array.isArray(spec) && spec.length) {
+      return spec.map((c) => {
+        const i = String(c).indexOf(":");
+        return i < 0 ? { path: String(c), label: String(c) } : { path: c.slice(0, i).trim(), label: c.slice(i + 1).trim() };
+      });
+    }
+    const keys = [];
+    for (const r of sample.slice(0, 20)) {
+      if (r && typeof r === "object") for (const k of Object.keys(r)) if (!keys.includes(k)) keys.push(k);
+    }
+    return keys.slice(0, MAX_AUTO_COLUMNS).map((k) => ({ path: k, label: k }));
+  }
+
+  function toRows(data) {
+    if (Array.isArray(data)) return data.map((r) => (r && typeof r === "object" ? r : { value: r }));
+    if (data && typeof data === "object") return [data];
+    if (data === null || data === undefined || data === "") return [];
+    return [{ value: data }];
+  }
+
+  function render() {
+    const t = lang();
+    const q = query.trim().toLowerCase();
+    let shown = rows;
+    if (q) shown = rows.filter((r) => columns.some((c) => adm.format(adm.get(r, c.path)).toLowerCase().includes(q)));
+    if (sort.col !== null) {
+      const path = columns[sort.col].path;
+      shown = [...shown].sort((a, b) => {
+        const x = adm.get(a, path), y = adm.get(b, path);
+        if (x === y) return 0;
+        if (x === undefined || x === null) return 1;
+        if (y === undefined || y === null) return -1;
+        return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), adm.locale, { numeric: true })) * sort.dir;
+      });
+    }
+
+    const out = $("out");
+    out.replaceChildren();
+    if (!rows.length) {
+      out.append(adm.el("div", { class: "adm-empty" }, adm.options.empty_text || t.empty));
+      $("count").textContent = "";
+      return;
+    }
+    const head = adm.el("tr", {}, columns.map((c, i) =>
+      adm.el("th", { onclick: () => { sort = { col: i, dir: sort.col === i ? -sort.dir : 1 }; render(); } },
+        c.label, sort.col === i ? adm.el("span", { class: "dir" }, sort.dir > 0 ? "▲" : "▼") : null)));
+    const body = shown.map((r) => adm.el("tr", {}, columns.map((c) => adm.el("td", {}, adm.format(adm.get(r, c.path))))));
+    out.append(adm.el("div", { class: "wrap" }, adm.el("table", {}, adm.el("thead", {}, head), adm.el("tbody", {}, body))));
+    $("count").textContent = t.rows(shown.length, rows.length);
+  }
+
+  $("filter").addEventListener("input", (e) => { query = e.target.value; render(); });
+
+  adm.onData(({ data, options, error }) => {
+    $("adm-status").className = error ? "adm-error" : "";
+    $("adm-status").textContent = error || "";
+    $("title").textContent = (options && options.title) || "";
+    $("title").hidden = !$("title").textContent;
+    rows = toRows(data);
+    columns = parseColumns(options && options.columns, rows);
+    sort = { col: null, dir: 1 };
+    $("filter").hidden = rows.length <= 8;
+    $("filter").placeholder = lang().filter;
+    render();
+  });
+  adm.onContext(() => { if (rows.length) render(); });
+})();
+</script>

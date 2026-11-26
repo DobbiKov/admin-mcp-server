@@ -83,6 +83,7 @@ Everything is set with environment variables.
 | `DATA_DIR` | app folder (`/data` in Docker) | Where `tools.db` (all tools and variables) and `api_calls.log` are stored. |
 | `HOST` | `0.0.0.0` | Listen address. |
 | `PORT` | `4000` | Listen port. |
+| `APPS_SDK_URL` | `https://unpkg.com/@modelcontextprotocol/ext-apps@2.0.4/app-with-deps` | Where result views load the MCP Apps SDK from (see [Result views](#result-views-mcp-apps)). Point it to a self-hosted copy on a network without internet access. |
 
 ## Persistence and backup
 
@@ -109,7 +110,7 @@ Lists all tools. You can switch a tool on or off, edit it (click its name), dupl
 
 ### Editing a tool
 
-The editor has two coloured zones.
+The editor has three coloured zones.
 
 **MCP zone (what the model sees)**
 
@@ -129,7 +130,9 @@ The editor has two coloured zones.
   - **Variable:** filled from the Variables page.
 - **Optional parameters that the model does not provide are left out** of the query and body.
 
-**Test:** enter sample values and press *Exécuter / Run*. It sends a real request, without saving, and shows the exact request and the raw response.
+**Display zone (optional, what the user sees):** a view that shows the result in clients that support MCP Apps. See [Result views](#result-views-mcp-apps).
+
+**Test:** enter sample values and press *Exécuter / Run*. It sends a real request, without saving, and shows the exact request and the raw response. If the tool has a view, a preview of the page is shown below, with a light/dark switch.
 
 **Save** validates the tool and applies it to the running server. If something is invalid (bad name, an undeclared `{{placeholder}}`), you get the error and nothing changes.
 
@@ -161,13 +164,120 @@ This is what Export and Import use (`tools.json` in the repo is an example):
         "headers": { "Content-Type": "application/json; charset=utf-8" },
         "query": {},
         "body": { "nom": "{{nom}}", "limit": "{{limit}}", "source": "mcp" }
+      },
+      "ui": {
+        "view": "table",
+        "data_path": "results",
+        "options": { "title": "People named {{nom}}", "columns": ["nom:Name", "service.libelle:Department"] }
       }
     }
   ]
 }
 ```
 
-Import accepts this full format, a plain list of tools, or a single tool. Tools with the same name are **overwritten**, other tools are kept, and imported variables are added to the existing ones. If any tool in the file is invalid, nothing is imported.
+`ui` is optional (see [Result views](#result-views-mcp-apps)). Import accepts this full format, a plain list of tools, or a single tool. Tools with the same name are **overwritten**, other tools are kept, and imported variables are added to the existing ones. If any tool in the file is invalid, nothing is imported.
+
+## Result views (MCP Apps)
+
+A tool can show its result as a page (a table, a detail card) inside clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), such as Claude, ChatGPT or VS Code. Other clients are not affected.
+
+- **The model gets exactly the same text as without a view** (with the source message and instruction).
+- **The page gets only the data:** the part of the API response chosen by *Data path*, the view's options, and the model's arguments.
+
+Choose a view in the editor's **Affichage / Display** zone:
+
+| View | Shows | Options |
+|---|---|---|
+| **Tableau / Table** | A list of objects as a sortable table (with a filter box above 8 rows) | Title, columns (one per line: `path` or `path:Label`, e.g. `venue.city:City`; empty = automatic), text when empty |
+| **Fiche / Detail card** | One object, or each object of a list, as label / value pairs | Title, fields (same format; empty = all fields), text when empty |
+
+- **Options can use the tool's parameters** (`Events in {{city}}`) **but not variables**: variables may hold secrets, and anything sent to the page can be read by the user.
+- Pages follow the client's light or dark theme.
+
+### Choosing the data
+
+Two settings decide what the page shows. Both are dotted paths into the API's JSON response:
+
+1. **Data path / Chemin des données:** which part of the response the page gets.
+2. **Columns / Colonnes** (table) or **Fields / Champs** (detail card): which values to show from each item, one per line, as `path` or `path:Label`.
+
+For example, if the API returns:
+
+```json
+{
+  "total": 2,
+  "resultats": [
+    { "matricule": "A123", "nom": "Martin", "prenom": "Léa",
+      "service": { "libelle": "Prévision", "site": "Melun" },
+      "telephones": ["01 60 00 00 01", "06 00 00 00 01"],
+      "date_entree": "2019-03-01" },
+    { "matricule": "B456", "nom": "Durand", "prenom": "Hugo",
+      "service": { "libelle": "Formation", "site": "Meaux" },
+      "telephones": ["01 60 00 00 02"],
+      "date_entree": "2021-09-15" }
+  ]
+}
+```
+
+then data path `resultats` and these columns:
+
+```
+nom:Nom
+prenom:Prénom
+service.libelle:Service
+service.site:Site
+telephones.0:Téléphone
+date_entree:Entrée
+```
+
+give this table (dates formatted for a French user):
+
+| Nom | Prénom | Service | Site | Téléphone | Entrée |
+|---|---|---|---|---|---|
+| Martin | Léa | Prévision | Melun | 01 60 00 00 01 | 1 mars 2019 |
+| Durand | Hugo | Formation | Meaux | 01 60 00 00 02 | 15 sept. 2021 |
+
+**Paths**
+
+- `service.libelle` goes into nested objects.
+- A number picks a position in a list, counted from 0: `telephones.0` is the first phone number. As a data path, `resultats.0` gives only the first item, which suits the detail card.
+- Without a label, the path is used as the heading.
+- An empty data path gives the page the whole response.
+- If the data path is not in a response, the page shows *data_path '…' not found in the API response*.
+- A value that is missing in an item leaves its cell empty.
+
+**What each view does with the data**
+
+| The data is… | Table | Detail card |
+|---|---|---|
+| A list of objects | One row per object | One card per object |
+| One object | A single row | One card |
+| Plain text or a number | One cell | One card with the value |
+
+With no columns, the table shows the first 8 field names found in the rows. With no fields, the detail card shows every top-level field.
+
+**How values are shown**
+
+- ISO dates (`2019-03-01`, `2019-03-01T08:30:00`) and numbers are formatted in the user's language.
+- `true` and `false` show as ✓ and ✗.
+- An object or a list shown as is appears as raw JSON. Point to its fields instead (`service.libelle`, `telephones.0`).
+
+**Finding the paths:** in the tool editor, press *Exécuter / Run* in the Test card. The raw response appears with the preview under it. Read the paths from the response, adjust, and run again until the preview looks right. Nothing is saved until you press *Enregistrer / Save*.
+
+**Limits:** each column shows exactly one value from the response. You cannot combine fields (for example `prenom` + `nom`), calculate, filter rows on the server, or style values conditionally. Users can still sort and filter the table themselves.
+
+### Adding a built-in view (developers)
+
+Admins can only pick existing views. To add one:
+
+1. Write `views/<name>.html` with only the page's own markup, styles and script. `view_factory.py` wraps it with the shared styles (`views/_runtime.css`), the `adm` helper (`views/_runtime.js`) and the connection to the client (`views/_bridge.js`). In the script, `adm.onData(({data, options, args, error}) => …)` receives each result. `adm.get`, `adm.format` and `adm.el` read paths, format values and build elements with escaped text. The full list is at the top of `views/_runtime.js`. Use `views/table.html` as a model.
+2. Declare it in `BUILTIN_VIEWS` in `view_factory.py`: French and English labels and description, and its options (type `string` or `list`). The admin builds the form from these options, and saving a tool checks them.
+
+The view's address includes a hash of its HTML, so clients get the new page after the next deploy.
+
+**How it works.** Each view is served as an MCP resource `ui://adm/views/<view>@<hash>.html`, and a tool with a view points to it. The hash changes whenever the page's HTML changes, so clients never show a stale cached copy. The page loads the MCP Apps SDK from `APPS_SDK_URL` (only that domain is allowed by the page's content security policy).
+
+**Not included yet:** custom HTML views written in the admin, and pages that call other tools (buttons, pagination, forms). The Python code export does not include views.
 
 ## Connecting an MCP client
 
@@ -199,7 +309,9 @@ Authenticate with the login cookie (`POST /admin/api/login`) or the `ADMIN_TOKEN
 | `GET`, `PUT`, `DELETE /admin/api/tools/{name}` | Read, update (rename allowed), delete |
 | `POST /admin/api/tools/{name}/enabled` | Body `{"enabled": true/false}` |
 | `GET`, `PUT /admin/api/variables` | Read, replace variables |
-| `POST /admin/api/test` | Run an unsaved definition: `{"definition": {...}, "args": {...}}` |
+| `POST /admin/api/test` | Run an unsaved definition: `{"definition": {...}, "args": {...}}`. With a view, also returns `ui`: what the page would receive |
+| `GET /admin/api/views` | The available views and their options |
+| `POST /admin/api/views/preview` | `{"payload": <ui from /test>, "context": {"theme", "locale"}}` -> `{"html"}`, the page with the data injected |
 | `POST /admin/api/import` | Merge a config (all or nothing) |
 | `GET /admin/api/export` | Export everything |
 | `POST /admin/api/reload` | Re-apply the stored config to the running server |
@@ -215,6 +327,8 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" http://localhost:4000/admin/api/too
 - Anyone who can use the admin can make the server call **any URL it can reach**, including internal addresses. Protect it with `ADMIN_PASSWORD` and do not expose `/admin` publicly.
 - The MCP endpoint `/mcp` has **no authentication of its own**. Restrict access at the network level (firewall, reverse proxy) if the tools reach sensitive data.
 - Use HTTPS in front of the server (reverse proxy) so the password and the login cookie are not sent in clear text.
+- Result views load the MCP Apps SDK from `unpkg.com` by default. On a network without internet access, host `@modelcontextprotocol/ext-apps` (file `dist/src/app-with-deps.js`) yourself and set `APPS_SDK_URL`.
+- The admin's view preview runs in a sandboxed iframe without access to the admin page or its login cookie.
 - The admin page loads Alpine.js from a CDN (`cdn.jsdelivr.net`). On a server with no internet access, download that file, serve it from `static/`, and change the `<script>` tag in `static/index.html`.
 
 ## Project layout
@@ -222,8 +336,13 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" http://localhost:4000/admin/api/too
 ```
 server.py         App entry point: MCP server + admin, on one port
 tool_factory.py   Turns a tool definition into a real MCP tool (templates, validation, HTTP call)
+view_factory.py   Result views (MCP Apps): validation of a tool's `ui`, the ui:// pages, the admin preview
+views/           The views' HTML: table.html, detail.html, plus the shared runtime (_runtime.*, _bridge.js)
 reloader.py       Applies config changes to the running server (add / update / remove, all or nothing)
 store.py          SQLite storage for tools and variables
+notifier.py       Tells connected clients the tool list changed
+codegen.py        Generates a standalone server file (Export Python code)
+tests/            End-to-end tests (real server, admin API, MCP client)
 admin_api.py      Admin REST API, login and sessions
 static/index.html The admin site (single page, Alpine.js)
 tools.json        Seed / example config, loaded only into an empty database

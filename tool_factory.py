@@ -6,6 +6,9 @@ import re
 from typing import Any, Optional
 
 import requests
+from fastmcp.tools import ToolResult
+
+import view_factory
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +109,12 @@ def validate(defn: dict, variables: dict) -> None:
     if unknown:
         raise ToolDefinitionError(f"{name}: undeclared placeholders {sorted(unknown)}")
 
+    if defn.get("ui"):  # optional MCP Apps view
+        try:
+            view_factory.validate_ui(defn["ui"], set(names))
+        except view_factory.ViewError as e:
+            raise ToolDefinitionError(f"{name}: {e}")
+
 
 # ---------------------------------------------------------------- execution
 def coerce_args(defn: dict, args: dict) -> dict:
@@ -178,17 +187,49 @@ def send(defn: dict, variables: dict, args: dict, timeout: int = 30) -> dict:
     }
 
 
-def execute_http(defn: dict, variables: dict, args: dict, timeout: int = 30) -> str:
+def perform(defn: dict, variables: dict, args: dict, timeout: int = 30) -> dict:
+    """Run the tool's HTTP call. Never raises: {"ok", "text" (what the model gets), "error"}."""
     if not has_request(defn):
-        return ""
+        return {"ok": True, "text": "", "error": None}
     try:
         r = send(defn, variables, args, timeout)
     except ToolDefinitionError as e:
-        return f"Erreur: {e}"
+        return {"ok": False, "text": f"Erreur: {e}", "error": str(e)}
     except Exception as e:  # network errors, timeouts...
         logger.error("API call failed: %s", e)
-        return f"Erreur lors de l'appel API: {e}"
-    return r["text"] if r["ok"] else f"Erreur API: {r['status']} - {r['text']}"
+        return {"ok": False, "text": f"Erreur lors de l'appel API: {e}", "error": f"API call failed: {e}"}
+    if r["ok"]:
+        return {"ok": True, "text": r["text"], "error": None}
+    return {"ok": False, "text": f"Erreur API: {r['status']} - {r['text']}", "error": f"API error {r['status']}"}
+
+
+def execute_http(defn: dict, variables: dict, args: dict, timeout: int = 30) -> str:
+    return perform(defn, variables, args, timeout)["text"]
+
+
+def ui_payload(defn: dict, args: dict, outcome: dict) -> dict:
+    """What a tool's view receives as structuredContent: {"view", "data", "options", "args", "error"?}.
+
+    `args` are the model's arguments; options are rendered with them only (never with variables).
+    """
+    ui = defn["ui"]
+    args = {k: v for k, v in args.items() if v is not None}
+    payload = {"view": ui["view"], "data": None, "options": render(ui.get("options") or {}, args), "args": args}
+    if not outcome["ok"]:
+        payload["error"] = outcome["error"] or outcome["text"]
+        return payload
+    data: Any = outcome["text"]
+    try:
+        data = json.loads(data) if data else None
+    except ValueError:
+        pass  # plain text response
+    path = ui.get("data_path") or ""
+    found = view_factory.extract(data, path)
+    if found is view_factory.MISSING:
+        payload["error"] = f"data_path {path!r} not found in the API response"
+    else:
+        payload["data"] = found
+    return payload
 
 
 def _pack(data: Any, phrase: str | None, instruction: str) -> str:
@@ -227,15 +268,31 @@ def build_tool_function(defn: dict, variables: dict):
             inspect.Parameter(p["name"], inspect.Parameter.KEYWORD_ONLY, default=default, annotation=ann)
         )
 
+    has_view = bool(defn.get("ui"))
+    returns = ToolResult if has_view else str
+
     def tool_fn(**kwargs):
-        result = execute_http(defn, variables, kwargs)
-        return _pack(result, phrase, instruction) if (phrase or custom_instruction) else result
+        outcome = perform(defn, variables, kwargs)
+        text = _pack(outcome["text"], phrase, instruction) if (phrase or custom_instruction) else outcome["text"]
+        if not has_view:
+            return text
+        # The model gets the same text as without a view; the page gets structured data.
+        return ToolResult(content=text, structured_content=ui_payload(defn, kwargs, outcome))
 
     tool_fn.__name__ = defn["name"]
     tool_fn.__doc__ = defn["description"]
-    tool_fn.__signature__ = inspect.Signature(sig_params, return_annotation=str)
-    tool_fn.__annotations__ = {**annotations, "return": str}
+    tool_fn.__signature__ = inspect.Signature(sig_params, return_annotation=returns)
+    tool_fn.__annotations__ = {**annotations, "return": returns}
     return tool_fn
+
+
+def tool_options(defn: dict) -> dict:
+    """Keyword arguments for mcp.tool(...): name, description and, with a view, the link to it."""
+    opts = {"name": defn["name"], "description": defn["description"]}
+    app = view_factory.app_config(defn.get("ui"))
+    if app is not None:
+        opts["app"] = app
+    return opts
 
 
 def register_tools(mcp, config: dict) -> list:
@@ -247,7 +304,7 @@ def register_tools(mcp, config: dict) -> list:
             continue
         try:
             fn = build_tool_function(defn, variables)
-            mcp.tool(name=defn["name"], description=defn["description"])(fn)
+            mcp.tool(**tool_options(defn))(fn)
             registered.append(defn["name"])
             logger.info("Tool registered: %s", defn["name"])
         except ToolDefinitionError as e:

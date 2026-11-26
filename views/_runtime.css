@@ -1,0 +1,21 @@
+/* Base styles shared by every view (inlined by view_factory.py). Themes follow the client via data-theme. */
+:root {
+  --bg: transparent; --surface: #ffffff; --ink: #1c2330; --muted: #667085; --line: #e2e6ec;
+  --accent: #4f46e5; --hover: #f4f5f8; --err: #b42318; --err-bg: #fdecea;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --surface: #1c2027; --ink: #e8ebf0; --muted: #98a2b3; --line: #2c323c;
+  --accent: #8b85ff; --hover: #232832; --err: #ff8a80; --err-bg: #3a1d1b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+             font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { padding: 12px; }
+h1 { font-size: 16px; margin: 0 0 10px; }
+.muted { color: var(--muted); }
+.adm-error { background: var(--err-bg); color: var(--err); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; }
+.adm-empty { color: var(--muted); padding: 16px 0; text-align: center; }
+input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+                     background: var(--surface); color: var(--ink); width: 100%; max-width: 280px; margin: 0 0 10px; }

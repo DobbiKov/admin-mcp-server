@@ -8,7 +8,7 @@ import logging
 import threading
 from typing import Callable
 
-from tool_factory import ToolDefinitionError, build_tool_function
+from tool_factory import ToolDefinitionError, build_tool_function, tool_options
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class ToolReloader:
             for name in added + applied_updated:
                 fp, fn, defn = desired[name]
                 try:
-                    self.mcp.tool(name=name, description=defn["description"])(fn)
+                    self.mcp.tool(**tool_options(defn))(fn)
                 except Exception as e:
                     logger.error("Could not register tool %s: %s", name, e)
                     failures.append(f"{name}: {e}")

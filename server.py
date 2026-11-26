@@ -13,6 +13,7 @@ from admin_api import make_admin_app
 from notifier import ToolListNotifier
 from reloader import ToolReloader
 from store import Store
+from view_factory import register_views
 
 HERE = Path(__file__).parent
 # DATA_DIR holds everything that must survive a redeploy (database, logs): mount it as a volume.
@@ -38,6 +39,7 @@ def build_app(db_file: Path = DB_FILE) -> FastAPI:
         name="MonServeurMCP",
         instructions="Description du rôle de ce serveur pour le LLM client.",
     )
+    logger.info("Views served: %s", register_views(mcp))  # MCP Apps pages, see view_factory.py
     notifier = ToolListNotifier(mcp)
     mcp.add_middleware(notifier)
     reloader = ToolReloader(mcp, store.export_config, on_change=notifier.notify)

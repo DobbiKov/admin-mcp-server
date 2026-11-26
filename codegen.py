@@ -150,6 +150,9 @@ def _tool_source(defn: dict, variables: dict) -> str:
     lines = []
     phrase = defn.get("source_phrase")
     custom = (defn.get("instruction") or "").strip()
+    if (defn.get("ui") or {}).get("view"):
+        lines.append(f"# Note: in the admin this tool shows its result in the {defn['ui']['view']!r} view (MCP Apps).")
+        lines.append("# Views are not exported: this generated tool returns text only.")
     lines.append("@mcp.tool(")
     lines.append(f"    name={defn['name']!r},")
     lines.append(f"    description={defn['description']!r},")

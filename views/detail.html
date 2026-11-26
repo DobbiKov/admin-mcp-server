@@ -1,0 +1,61 @@
+<!-- Built-in view "detail": one object (or each object of a list) as a card of label / value pairs.
+     options: title, fields (["path", "path:Label", ...]; empty = all top-level fields), empty_text -->
+<style>
+  .card { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 4px 14px; margin-bottom: 10px; }
+  dl { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 0 16px; margin: 0; }
+  dt, dd { padding: 8px 0; border-bottom: 1px solid var(--line); margin: 0; }
+  dt { color: var(--muted); font-size: 13px; }
+  dd { word-break: break-word; white-space: pre-wrap; }
+  dl > :nth-last-child(-n+2) { border-bottom: 0; }
+</style>
+
+<div id="adm-status"></div>
+<h1 id="title" hidden></h1>
+<div id="out"></div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const L = { fr: { empty: "Aucun résultat." }, en: { empty: "No results." } };
+  const lang = () => (String(adm.locale || "en").toLowerCase().startsWith("fr") ? L.fr : L.en);
+  let items = [];
+
+  function parseFields(spec, item) {
+    if (Array.isArray(spec) && spec.length) {
+      return spec.map((f) => {
+        const i = String(f).indexOf(":");
+        return i < 0 ? { path: String(f), label: String(f) } : { path: f.slice(0, i).trim(), label: f.slice(i + 1).trim() };
+      });
+    }
+    return Object.keys(item || {}).map((k) => ({ path: k, label: k }));
+  }
+
+  function render() {
+    const out = $("out");
+    out.replaceChildren();
+    if (!items.length) {
+      out.append(adm.el("div", { class: "adm-empty" }, adm.options.empty_text || lang().empty));
+      return;
+    }
+    for (const item of items) {
+      if (item === null || typeof item !== "object") {
+        out.append(adm.el("div", { class: "card" }, adm.el("p", {}, adm.format(item))));
+        continue;
+      }
+      const fields = parseFields(adm.options.fields, item);
+      out.append(adm.el("div", { class: "card" }, adm.el("dl", {},
+        fields.flatMap((f) => [adm.el("dt", {}, f.label), adm.el("dd", {}, adm.format(adm.get(item, f.path)))]))));
+    }
+  }
+
+  adm.onData(({ data, options, error }) => {
+    $("adm-status").className = error ? "adm-error" : "";
+    $("adm-status").textContent = error || "";
+    $("title").textContent = (options && options.title) || "";
+    $("title").hidden = !$("title").textContent;
+    items = Array.isArray(data) ? data : (data === null || data === undefined || data === "" ? [] : [data]);
+    render();
+  });
+  adm.onContext(() => { if (items.length) render(); });
+})();
+</script>

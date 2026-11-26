@@ -46,6 +46,7 @@ flowchart TB
 | `reloader.py` | Diffs stored config against registered tools and applies add/update/remove. If any definition is invalid, nothing changes. |
 | `tool_factory.py` | Validates a definition, resolves `{{param}}` / `{{VARIABLE}}`, makes the HTTP call, wraps the result. |
 | `notifier.py` | Tells connected clients the tool list changed after a reload: `subscriptions/listen` streams (2026-07-28 protocol) and per-session notifications (older protocols). |
+| `view_factory.py` + `views/` | Result views (MCP Apps): checks a tool's optional `ui` block, serves the built-in views as `ui://` resources (address includes a hash of the HTML), builds the admin preview. |
 | `codegen.py` | Generates a standalone FastMCP server file from the stored tools (`/admin/api/export.py`). |
 | `static/index.html` | The admin UI. |
 
@@ -55,7 +56,7 @@ flowchart TB
 Admin saves in the UI -> `admin_api` validates and writes to SQLite -> `reloader` rebuilds the tool set and updates FastMCP -> `notifier` tells connected clients the list changed. No restart.
 
 **Calling a tool (model -> API):**
-Model sends `tools/call` to `/mcp` -> FastMCP runs the generated function -> `tool_factory` renders URL, headers, query and body from the arguments and variables (optional params the model left out are dropped) -> `requests` calls the target API -> the response goes back to the model. If the tool has a *source message* or custom *instruction*, the result is `{"data", "phrase", "instruction"}` so the model knows what to append to its answer.
+Model sends `tools/call` to `/mcp` -> FastMCP runs the generated function -> `tool_factory` renders URL, headers, query and body from the arguments and variables (optional params the model left out are dropped) -> `requests` calls the target API -> the response goes back to the model. If the tool has a view (`ui`), the result also carries `structuredContent` for the page: the part of the response chosen by `data_path`, the view options rendered with the arguments (never with variables), and the arguments. If the tool has a *source message* or custom *instruction*, the result is `{"data", "phrase", "instruction"}` so the model knows what to append to its answer.
 
 ## Where state lives
 
