@@ -115,7 +115,7 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
 
     @app.post("/api/tools", status_code=201, dependencies=[api])
     def create_tool(defn: dict):
-        validate(defn, store.get_variables())
+        validate(defn, store.get_variables(), store.views_by_name())
         if store.get_tool(defn["name"]):
             raise HTTPException(409, f"Tool {defn['name']!r} already exists")
         store.save_tool(defn)
@@ -125,7 +125,7 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
     def update_tool(name: str, defn: dict):
         if not store.get_tool(name):
             raise HTTPException(404, "Tool not found")
-        validate(defn, store.get_variables())
+        validate(defn, store.get_variables(), store.views_by_name())
         if defn["name"] != name and store.get_tool(defn["name"]):
             raise HTTPException(409, f"Tool {defn['name']!r} already exists")
         store.save_tool(defn, replace_name=name)
@@ -155,8 +155,9 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
     def put_variables(variables: dict):
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in variables.items()):
             raise HTTPException(422, "Variables must be string -> string")
+        views = store.views_by_name()
         for tool in store.list_tools():  # don't break tools that use a removed variable
-            validate(tool, variables)
+            validate(tool, variables, views)
         store.set_variables(variables)
         return {"variables": variables, "reload": apply_reload()}
 
@@ -169,7 +170,7 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
         """
         defn, args = body.get("definition", {}), body.get("args", {})
         variables = store.get_variables()
-        validate(defn, variables)
+        validate(defn, variables, store.views_by_name())
         coerced = coerce_args(defn, args)
         try:
             result = send(defn, variables, coerced)
@@ -184,26 +185,125 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
         return result
 
     # ---------------------------------------------------------------- views
+    def view_error(e: view_factory.ViewError):
+        return HTTPException(422, str(e))
+
     @app.get("/api/views", dependencies=[api])
     def list_views():
-        """Built-in views a tool can show its result in, with the options each one accepts."""
-        return view_factory.list_views()
+        """Built-in and custom views, with their options and the tools that use them (no HTML)."""
+        custom, tools = store.views_by_name(), store.list_tools()
+        updated = {v["name"]: v["updated_at"] for v in store.list_views()}
+        return [{**v, "used_by": view_factory.tools_using(v["name"], tools), "updated_at": updated.get(v["name"])}
+                for v in view_factory.list_views(custom)]
+
+    @app.get("/api/views/{name}", dependencies=[api])
+    def get_view(name: str):
+        """A view with its HTML. Custom views come back as stored (the shape PUT expects)."""
+        stored = store.get_view(name)
+        if stored:
+            return {**stored, "builtin": False, "used_by": view_factory.tools_using(name, store.list_tools())}
+        view = view_factory.get_view(name)
+        if not view:
+            raise HTTPException(404, "View not found")
+        return {"name": name, "builtin": True, "label": view["label"], "description": view["description"],
+                "options": view["options"], "html": view["body"],
+                "used_by": view_factory.tools_using(name, store.list_tools())}
+
+    @app.post("/api/views", status_code=201, dependencies=[api])
+    def create_view(defn: dict):
+        try:
+            view_factory.validate_view(defn)
+        except view_factory.ViewError as e:
+            raise view_error(e)
+        if store.get_view(defn["name"]):
+            raise HTTPException(409, f"View {defn['name']!r} already exists")
+        version = store.save_view(defn)
+        return {"view": store.get_view(defn["name"]), "version": version, "reload": apply_reload()}
+
+    def check_tools_still_valid(views: dict):
+        """Refuse a view change that would make a saved tool invalid (e.g. a removed option it uses)."""
+        variables, errors = store.get_variables(), []
+        for tool in store.list_tools():
+            try:
+                validate(tool, variables, views)
+            except ToolDefinitionError as e:
+                errors.append(str(e))
+        if errors:
+            raise HTTPException(422, "Tools using this view would break: " + " | ".join(errors))
+
+    @app.put("/api/views/{name}", dependencies=[api])
+    def update_view(name: str, defn: dict):
+        """Update a custom view (its name cannot change: duplicate it instead). Records a new version."""
+        if not store.get_view(name):
+            raise HTTPException(404, "View not found")
+        if defn.get("name") != name:
+            raise HTTPException(422, "A view cannot be renamed: duplicate it under the new name instead")
+        try:
+            view_factory.validate_view(defn)
+        except view_factory.ViewError as e:
+            raise view_error(e)
+        check_tools_still_valid({**store.views_by_name(), name: defn})
+        version = store.save_view(defn)
+        return {"view": store.get_view(name), "version": version, "reload": apply_reload()}
+
+    @app.delete("/api/views/{name}", dependencies=[api])
+    def delete_view(name: str):
+        if name in view_factory.BUILTIN_VIEWS:
+            raise HTTPException(400, "Built-in views cannot be deleted")
+        if not store.get_view(name):
+            raise HTTPException(404, "View not found")
+        users = view_factory.tools_using(name, store.list_tools())
+        if users:
+            raise HTTPException(409, f"View {name!r} is used by: {', '.join(users)}")
+        store.delete_view(name)
+        return {"reload": apply_reload()}
+
+    @app.get("/api/views/{name}/versions", dependencies=[api])
+    def view_versions(name: str):
+        if not store.get_view(name):
+            raise HTTPException(404, "View not found")
+        return store.list_view_versions(name)
+
+    @app.get("/api/views/{name}/versions/{version}", dependencies=[api])
+    def view_version(name: str, version: int):
+        defn = store.get_view_version(name, version)
+        if defn is None:
+            raise HTTPException(404, "Version not found")
+        return defn
+
+    @app.post("/api/views/{name}/restore/{version}", dependencies=[api])
+    def restore_view(name: str, version: int):
+        """Make an old version current again (saved as a new version, so the restore can be undone)."""
+        defn = store.get_view_version(name, version)
+        if defn is None or not store.get_view(name):
+            raise HTTPException(404, "Version not found")
+        check_tools_still_valid({**store.views_by_name(), name: defn})
+        new_version = store.save_view(defn)
+        return {"view": store.get_view(name), "version": new_version, "reload": apply_reload()}
 
     @app.post("/api/views/preview", dependencies=[api])
     def preview_view(body: dict):
-        """HTML of a view with data injected, for the admin's sandboxed preview iframe."""
+        """HTML of a view with data injected, for the admin's sandboxed preview iframe.
+
+        Body: {"payload": {"data", "options", "args", "error"?}, "context": {"theme", "locale"},
+               and either "view": a saved view's name, or "html": the body of an unsaved view}.
+        """
         payload = body.get("payload")
         if not isinstance(payload, dict):
             raise HTTPException(422, "payload must be an object (the `ui` field of /api/test)")
+        context = body.get("context") if isinstance(body.get("context"), dict) else None
+        html = body.get("html")
         try:
-            html = view_factory.preview_html(
-                str(body.get("view") or payload.get("view") or ""), payload,
-                context=body.get("context") if isinstance(body.get("context"), dict) else None,
-                args=payload.get("args") if isinstance(payload.get("args"), dict) else None,
-            )
+            if isinstance(html, str):
+                if len(html.encode("utf-8")) > view_factory.MAX_HTML_BYTES:
+                    raise view_factory.ViewError("html is too large")
+                page = view_factory.preview_html(payload, context, body=html)
+            else:
+                page = view_factory.preview_html(payload, context, name=str(body.get("view") or payload.get("view") or ""),
+                                                 custom=store.views_by_name())
         except view_factory.ViewError as e:
-            raise HTTPException(422, str(e))
-        return {"html": html}
+            raise view_error(e)
+        return {"html": page}
 
     @app.post("/api/reload", dependencies=[api])
     def reload_now():
@@ -214,27 +314,42 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
     def import_config(payload: Any = Body(...)):
         """Merge a config into the database: tools with the same name are overwritten, others kept.
 
-        Accepts the export format {"variables": {...}, "tools": [...]}, a list of tools, or one tool.
+        Accepts the export format {"variables": {...}, "views": [...], "tools": [...]}, a list of tools, or one tool.
+        Custom views with the same name are overwritten too (each import adds a version to their history).
         All-or-nothing: nothing is saved unless every tool is valid.
         """
         if isinstance(payload, list):
             payload = {"tools": payload}
         elif not isinstance(payload, dict):
             raise HTTPException(422, "Expected a JSON object or list")
-        elif "tools" not in payload and "variables" not in payload:
+        elif not {"tools", "variables", "views"} & set(payload):
             payload = {"tools": [payload]}
-        new_vars, tools = payload.get("variables", {}), payload.get("tools", [])
+        new_vars, tools, views = payload.get("variables", {}), payload.get("tools", []), payload.get("views", [])
         if not isinstance(new_vars, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in new_vars.items()):
             raise HTTPException(422, "variables must be an object of string -> string")
         if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
             raise HTTPException(422, "tools must be a list of objects")
+        if not isinstance(views, list) or not all(isinstance(v, dict) for v in views):
+            raise HTTPException(422, "views must be a list of objects")
 
         variables = {**store.get_variables(), **new_vars}
         errors, seen = [], set()
+        all_views = store.views_by_name()
+        for i, view in enumerate(views):
+            label = view.get("name") or f"view #{i + 1}"
+            try:
+                view_factory.validate_view(view)
+                if view["name"] in seen:
+                    raise view_factory.ViewError("duplicate view name in the imported file")
+                seen.add(view["name"])
+                all_views[view["name"]] = {k: v for k, v in view.items() if k != "updated_at"}
+            except view_factory.ViewError as e:
+                errors.append(f"{label}: {e}")
+        seen = set()
         for i, defn in enumerate(tools):
             label = defn.get("name") or f"#{i + 1}"
             try:
-                validate(defn, variables)
+                validate(defn, variables, all_views)
                 if defn["name"] in seen:
                     raise ToolDefinitionError("duplicate name in the imported file")
                 seen.add(defn["name"])
@@ -246,9 +361,12 @@ def make_admin_app(store: Store, reloader: ToolReloader) -> FastAPI:
         created = [t["name"] for t in tools if not store.get_tool(t["name"])]
         updated = [t["name"] for t in tools if t["name"] not in created]
         store.set_variables(variables)
+        for view in views:
+            store.save_view(view)
         for defn in tools:
             store.save_tool(defn)
-        return {"created": created, "updated": updated, "variables": sorted(new_vars), "reload": apply_reload()}
+        return {"created": created, "updated": updated, "variables": sorted(new_vars),
+                "views": sorted(v["name"] for v in views), "reload": apply_reload()}
 
     @app.get("/api/defaults", dependencies=[api])
     def defaults():

@@ -175,11 +175,11 @@ This is what Export and Import use (`tools.json` in the repo is an example):
 }
 ```
 
-`ui` is optional (see [Result views](#result-views-mcp-apps)). Import accepts this full format, a plain list of tools, or a single tool. Tools with the same name are **overwritten**, other tools are kept, and imported variables are added to the existing ones. If any tool in the file is invalid, nothing is imported.
+`ui` is optional (see [Result views](#result-views-mcp-apps)). Exports also contain a `views` list with the custom views (same shape as the API). Import accepts this full format, a plain list of tools, or a single tool. Tools with the same name are **overwritten**, other tools are kept, and imported variables are added to the existing ones. If any tool in the file is invalid, nothing is imported.
 
 ## Result views (MCP Apps)
 
-A tool can show its result as a page (a table, a detail card) inside clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), such as Claude, ChatGPT or VS Code. Other clients are not affected.
+A tool can show its result as a page (a table, a detail card, or a page written by an admin) inside clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), such as Claude, ChatGPT or VS Code. Other clients are not affected.
 
 - **The model gets exactly the same text as without a view** (with the source message and instruction).
 - **The page gets only the data:** the part of the API response chosen by *Data path*, the view's options, and the model's arguments.
@@ -266,9 +266,33 @@ With no columns, the table shows the first 8 field names found in the rows. With
 
 **Limits:** each column shows exactly one value from the response. You cannot combine fields (for example `prenom` + `nom`), calculate, filter rows on the server, or style values conditionally. Users can still sort and filter the table themselves.
 
+### Custom views (written in the admin)
+
+The **Vues / Views** tab lists every view: the built-in ones (read-only) and the custom ones admins write. A custom view can be chosen in any tool's Display zone, like a built-in view.
+
+**Creating one:** press *+ Nouvelle vue / New view*, or open a built-in view and press *Dupliquer en vue personnalisée / Duplicate as custom view* to start from its code. The editor has:
+
+- **Name:** lowercase letters, digits and `_`. It cannot change after creation; duplicate the view to rename it.
+- **Label and description:** shown in the tool editor's view menu.
+- **HTML:** only the page's own markup, styles and script. The server adds the shared styles, the `adm` helper and the connection to the client. The *Help* box under the editor lists what the page can use (`adm.onData`, `adm.get`, `adm.format`, `adm.el`, `adm.call`…). Add text with `adm.el` or `textContent`, never `innerHTML` with API data.
+- **Options:** the settings each tool fills in its Display zone (key, type *text* or *list*, label). The page reads them in `options`. As with built-in views, options can use the tool's parameters but not variables.
+- **Allowed domains:** by default the page can load nothing from outside except the MCP Apps SDK. List the origins it needs, one per line (`https://cdn.jsdelivr.net`), separately for scripts, styles, images and fonts, and for network requests (`fetch`). Only `https://` origins (and `http://localhost` for development) are accepted.
+- **Sample data and preview:** the preview updates as you type, using the sample JSON `{"data": …, "options": …, "args": …}`. Paste a tool test's response to try real data. It has a light/dark switch.
+- **History:** every save is a new version. *Restaurer / Restore* makes an old version current again, as a new version, so a restore can be undone too. The last 50 versions are kept.
+
+**Saving** applies the view at once to the tools that use it, without a restart. The view gets a new `ui://` address, the tools are re-linked to it, and connected clients are told the tool and resource lists changed. The page is limited to 512 KB.
+
+**Safety rules:**
+- A view used by a tool cannot be deleted.
+- A change that would break a tool using the view is refused. An example is removing an option the tool fills in.
+
+**Export and import** include custom views. A file whose tools use a view defined in the same file imports in one go.
+
+**Trust:** a custom view is code that runs in users' MCP clients. Anyone who can sign in to the admin can write one, just as they can already make the server call any URL. Keep admin access to trusted people.
+
 ### Adding a built-in view (developers)
 
-Admins can only pick existing views. To add one:
+Admins can write custom views in the admin (see above). A built-in view is shipped with the code instead, read-only and available on every server. To add one:
 
 1. Write `views/<name>.html` with only the page's own markup, styles and script. `view_factory.py` wraps it with the shared styles (`views/_runtime.css`), the `adm` helper (`views/_runtime.js`) and the connection to the client (`views/_bridge.js`). In the script, `adm.onData(({data, options, args, error}) => …)` receives each result. `adm.get`, `adm.format` and `adm.el` read paths, format values and build elements with escaped text. The full list is at the top of `views/_runtime.js`. Use `views/table.html` as a model.
 2. Declare it in `BUILTIN_VIEWS` in `view_factory.py`: French and English labels and description, and its options (type `string` or `list`). The admin builds the form from these options, and saving a tool checks them.
@@ -277,7 +301,7 @@ The view's address includes a hash of its HTML, so clients get the new page afte
 
 **How it works.** Each view is served as an MCP resource `ui://adm/views/<view>@<hash>.html`, and a tool with a view points to it. The hash changes whenever the page's HTML changes, so clients never show a stale cached copy. The page loads the MCP Apps SDK from `APPS_SDK_URL` (only that domain is allowed by the page's content security policy).
 
-**Not included yet:** custom HTML views written in the admin, and pages that call other tools (buttons, pagination, forms). The Python code export does not include views.
+**Not included yet:** pages that call other tools (buttons, pagination, forms), and tools callable only by pages. The Python code export does not include views.
 
 ## Connecting an MCP client
 
@@ -311,7 +335,11 @@ Authenticate with the login cookie (`POST /admin/api/login`) or the `ADMIN_TOKEN
 | `GET`, `PUT /admin/api/variables` | Read, replace variables |
 | `POST /admin/api/test` | Run an unsaved definition: `{"definition": {...}, "args": {...}}`. With a view, also returns `ui`: what the page would receive |
 | `GET /admin/api/views` | The available views and their options |
-| `POST /admin/api/views/preview` | `{"payload": <ui from /test>, "context": {"theme", "locale"}}` -> `{"html"}`, the page with the data injected |
+| `GET /admin/api/views/{name}` | A view with its HTML (built-in views are read-only) |
+| `POST /admin/api/views`, `PUT`, `DELETE /admin/api/views/{name}` | Create, update (records a version), delete a custom view (refused while a tool uses it) |
+| `GET /admin/api/views/{name}/versions`, `GET …/versions/{n}` | A custom view's history, and one old version |
+| `POST /admin/api/views/{name}/restore/{n}` | Make version `n` current again (saved as a new version) |
+| `POST /admin/api/views/preview` | `{"payload": {"data", "options", "args"}, "context": {"theme", "locale"}}` plus `"view"` (a saved view's name) or `"html"` (an unsaved view's HTML) -> `{"html"}`, the page with the data injected |
 | `POST /admin/api/import` | Merge a config (all or nothing) |
 | `GET /admin/api/export` | Export everything |
 | `POST /admin/api/reload` | Re-apply the stored config to the running server |

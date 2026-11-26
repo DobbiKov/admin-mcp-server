@@ -70,6 +70,7 @@ class ToolListNotifier(Middleware):
     async def _notify_all(self) -> None:
         try:
             await self.mcp.notify_tools_changed()
+            await self.mcp.notify_resources_changed()  # custom views are resources
         except Exception as e:
             logger.warning("Could not publish to listen streams: %s", e)
         cutoff = time.monotonic() - SESSION_IDLE_TTL
@@ -79,6 +80,7 @@ class ToolListNotifier(Middleware):
                 continue
             try:
                 await session.send_tool_list_changed()
+                await session.send_resource_list_changed()
             except Exception as e:  # closed or expired session
                 logger.debug("Forgetting session %s after failed notification: %s", sid, e)
                 self._sessions.pop(sid, None)

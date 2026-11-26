@@ -42,11 +42,11 @@ flowchart TB
 |---|---|
 | `server.py` | Entry point. Builds the FastAPI app, mounts `/mcp` and `/admin`, runs the first load. |
 | `admin_api.py` | Admin REST API, password/cookie/bearer-token auth, test endpoint, import/export. |
-| `store.py` | SQLite persistence (`tools`, `variables`). Seeds an empty DB from `tools.json`. |
-| `reloader.py` | Diffs stored config against registered tools and applies add/update/remove. If any definition is invalid, nothing changes. |
+| `store.py` | SQLite persistence (`tools`, `variables`, custom `views` and their `view_versions` history). Seeds an empty DB from `tools.json`. |
+| `reloader.py` | Diffs stored config against registered tools and custom views and applies add/update/remove: new view pages first, then tools, then old pages are retired. If any definition is invalid, nothing changes. |
 | `tool_factory.py` | Validates a definition, resolves `{{param}}` / `{{VARIABLE}}`, makes the HTTP call, wraps the result. |
 | `notifier.py` | Tells connected clients the tool list changed after a reload: `subscriptions/listen` streams (2026-07-28 protocol) and per-session notifications (older protocols). |
-| `view_factory.py` + `views/` | Result views (MCP Apps): checks a tool's optional `ui` block, serves the built-in views as `ui://` resources (address includes a hash of the HTML), builds the admin preview. |
+| `view_factory.py` + `views/` | Result views (MCP Apps): checks a tool's optional `ui` block, checks custom views written in the admin, serves built-in and custom views as `ui://` resources (address includes a hash of the HTML and allowed domains), builds the admin preview. |
 | `codegen.py` | Generates a standalone FastMCP server file from the stored tools (`/admin/api/export.py`). |
 | `static/index.html` | The admin UI. |
 

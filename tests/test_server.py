@@ -271,8 +271,10 @@ def test_view_tool_links_view_and_returns_page_data(base_url, echo_api):
     finally:
         admin(base_url, "DELETE", "/tools/events_table")
 
-    # the tool points at the built-in table view, whose address changes with its HTML
+    # the tool points at the built-in table view, whose address changes with its HTML,
+    # under both keys the official ext-apps SDK sends (current spec + flat key for older hosts)
     assert uri == view_factory.view_uri("table")
+    assert tool.meta["ui/resourceUri"] == uri
     assert uri.startswith("ui://adm/views/table@")
     # the view is served as an MCP App page that loads the SDK from an allowed domain
     assert page.mime_type == "text/html;profile=mcp-app"
@@ -347,3 +349,188 @@ def test_admin_test_and_preview(base_url, echo_api):
 
     bad = requests.post(f"{base_url}/admin/api/views/preview", json={"payload": {"view": "nope"}}, timeout=10)
     assert bad.status_code == 422
+
+
+# ------------------------------------------------ databases from older versions
+OLD_SCHEMA = """
+CREATE TABLE tools (name TEXT PRIMARY KEY, definition TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE variables (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""  # store.py before result views (commits b72c206..a1c00d3): no views tables, tools without `ui`
+
+
+def test_database_from_before_views_still_works(tmp_path, echo_api, monkeypatch):
+    """A tools.db written by an older version starts as is: tables are added, tools keep working."""
+    import sqlite3
+
+    db = tmp_path / "old_tools.db"
+    old_tool = {"name": "old_search", "description": "Tool saved by an older version", "enabled": True,
+                "source_phrase": "Source: old",
+                "params": [{"name": "q", "type": "string", "required": True, "description": "query"}],
+                "http": {"method": "POST", "url": "{{API}}/search", "body": {"query": "{{q}}"}}}
+    con = sqlite3.connect(db)
+    con.executescript(OLD_SCHEMA)
+    con.execute("INSERT INTO tools VALUES (?, ?, ?)", ("old_search", json.dumps(old_tool), "2025-01-01T00:00:00+00:00"))
+    con.execute("INSERT INTO variables VALUES (?, ?)", ("API", echo_api))
+    con.commit()
+    con.close()
+
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("ADMIN_TOKEN", raising=False)
+    monkeypatch.setattr(server, "SEED_FILE", tmp_path / "none.json")
+    port = _free_port()
+    srv = uvicorn.Server(uvicorn.Config(server.build_app(db), host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    while not srv.started:
+        time.sleep(0.05)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        # the old tool is served and called exactly as before
+        tools = asyncio.run(list_tools(url))
+        assert "old_search" in tools and "ui" not in (tools["old_search"].meta or {})
+        out = json.loads(asyncio.run(call(url, "old_search", {"q": "paris"})))
+        assert out["data"]["body"] == {"query": "paris"} and out["phrase"] == "Source: old"
+
+        # the admin works on it, views included (the new tables were created on start)
+        assert admin(url, "GET", "/views")[0]["name"] == "table"
+        admin(url, "POST", "/views", json=CUSTOM_VIEW)
+        admin(url, "PUT", "/tools/old_search", json={**old_tool, "ui": {"view": "event_badges", "data_path": "body"}})
+        assert asyncio.run(list_tools(url))["old_search"].meta["ui"]["resourceUri"].startswith("ui://adm/views/event_badges@")
+
+        # an export made by an older version (no "views" key) imports into the new one
+        old_export = {"variables": {"API": echo_api}, "tools": [{**old_tool, "name": "old_imported"}]}
+        assert admin(url, "POST", "/import", json=old_export)["created"] == ["old_imported"]
+        assert "old_imported" in asyncio.run(list_tools(url))
+    finally:
+        srv.should_exit = True
+        thread.join(5)
+
+    tables = {r[0] for r in sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"tools", "variables", "views", "view_versions"} <= tables
+
+
+# ----------------------------------------------------------------- custom views
+CUSTOM_VIEW = {
+    "name": "event_badges",
+    "label": "Badges",
+    "description": "One badge per event",
+    "html": "<div id='out'></div><script>adm.onData(({data, options}) => {"
+            "document.getElementById('out').textContent = (options.prefix || '') + data.length;});</script>",
+    "options": {"prefix": {"type": "string", "label": "Préfixe"}},
+    "csp": {"resource_domains": ["https://cdn.example.org"], "connect_domains": ["https://api.example.org"]},
+    "sample": {"data": [1, 2], "options": {"prefix": "n="}},
+}
+
+
+async def _view_state(base_url, tool_name):
+    """(tool's view address, page HTML at that address, every ui:// address served)."""
+    async with Client(f"{base_url}/mcp") as c:
+        tool = {t.name: t for t in await c.list_tools()}[tool_name]
+        uri = tool.meta["ui"]["resourceUri"]
+        page = (await c.read_resource(uri))[0]
+        uris = sorted(str(r.uri) for r in await c.list_resources() if str(r.uri).startswith("ui://"))
+        return uri, page, uris
+
+
+def test_custom_view_lifecycle(base_url, echo_api):
+    admin(base_url, "PUT", "/variables", json={"API": echo_api})
+    admin(base_url, "POST", "/views", json=CUSTOM_VIEW)
+    tool = {**VIEW_TOOL, "name": "badges_tool", "ui": {"view": "event_badges", "data_path": "body.items",
+                                                         "options": {"prefix": "{{city}}: "}}}
+    admin(base_url, "POST", "/tools", json=tool)
+    try:
+        # listed with its options and users
+        listed = {v["name"]: v for v in admin(base_url, "GET", "/views")}
+        assert listed["event_badges"]["builtin"] is False
+        assert listed["event_badges"]["used_by"] == ["badges_tool"]
+        assert listed["event_badges"]["options"]["prefix"]["label"] == {"fr": "Préfixe", "en": "Préfixe"}
+
+        # served over MCP with its own HTML and allowed domains (plus the SDK's)
+        uri1, page, uris = asyncio.run(_view_state(base_url, "badges_tool"))
+        assert uri1.startswith("ui://adm/views/event_badges@")
+        assert "options.prefix" in page.text and "window.adm" in page.text
+        csp = page.meta["ui"]["csp"]
+        assert "https://cdn.example.org" in csp["resourceDomains"]
+        assert csp["connectDomains"] == ["https://api.example.org"]
+
+        # editing the view gives a new address; the tool follows it and the old page is gone
+        edited = {**CUSTOM_VIEW, "html": CUSTOM_VIEW["html"].replace("data.length", "data.length * 10")}
+        assert admin(base_url, "PUT", "/views/event_badges", json=edited)["version"] == 2
+        uri2, page, uris = asyncio.run(_view_state(base_url, "badges_tool"))
+        assert uri2 != uri1 and "data.length * 10" in page.text
+        assert uri2 in uris and uri1 not in uris
+
+        # history and restore (restoring records a new version)
+        assert [v["version"] for v in admin(base_url, "GET", "/views/event_badges/versions")] == [2, 1]
+        assert admin(base_url, "POST", "/views/event_badges/restore/1")["version"] == 3
+        uri3, _, _ = asyncio.run(_view_state(base_url, "badges_tool"))
+        assert uri3 == uri1
+
+        # a view in use cannot be deleted, nor lose an option a tool uses
+        r = requests.delete(f"{base_url}/admin/api/views/event_badges", timeout=10)
+        assert r.status_code == 409 and "badges_tool" in r.json()["detail"]
+        r = requests.put(f"{base_url}/admin/api/views/event_badges", json={**CUSTOM_VIEW, "options": {}}, timeout=10)
+        assert r.status_code == 422 and "badges_tool" in r.json()["detail"]
+    finally:
+        admin(base_url, "DELETE", "/tools/badges_tool")
+    admin(base_url, "DELETE", "/views/event_badges")
+    _, _, uris = asyncio.run(_view_state_any(base_url))
+    assert not any("event_badges" in u for u in uris)
+
+
+async def _view_state_any(base_url):
+    async with Client(f"{base_url}/mcp") as c:
+        return None, None, sorted(str(r.uri) for r in await c.list_resources())
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"name": "table"}, "built-in view name"),
+    ({"name": "Bad Name"}, "invalid view name"),
+    ({"html": "  "}, "html is required"),
+    ({"options": {"x": {"type": "number"}}}, "needs a type"),
+    ({"csp": {"resource_domains": ["http://evil.example.org"]}}, "not an origin"),
+    ({"csp": {"script_domains": []}}, "csp only accepts"),
+    ({"extra": 1}, "unknown view keys"),
+])
+def test_invalid_custom_view_is_refused(base_url, change, message):
+    r = requests.post(f"{base_url}/admin/api/views", json={**CUSTOM_VIEW, "name": "bad_view", **change}, timeout=10)
+    assert r.status_code == 422, r.text
+    assert message in r.json()["detail"]
+
+
+def test_builtin_views_are_read_only(base_url):
+    view = admin(base_url, "GET", "/views/table")
+    assert view["builtin"] is True and "adm.onData" in view["html"]
+    assert requests.delete(f"{base_url}/admin/api/views/table", timeout=10).status_code == 400
+    assert requests.put(f"{base_url}/admin/api/views/table", json={**CUSTOM_VIEW, "name": "table"},
+                        timeout=10).status_code == 404
+
+
+def test_preview_of_unsaved_html(base_url):
+    html = admin(base_url, "POST", "/views/preview", json={
+        "html": "<p id='x'></p>", "payload": {"data": [1], "options": {}, "args": {}}})["html"]
+    assert "<p id='x'></p>" in html and "window.__ADM_PREVIEW__" in html
+
+
+def test_export_import_carries_custom_views(base_url, echo_api):
+    admin(base_url, "PUT", "/variables", json={"API": echo_api})
+    admin(base_url, "POST", "/views", json=CUSTOM_VIEW)
+    tool = {**VIEW_TOOL, "name": "badges_export", "ui": {"view": "event_badges"}}
+    admin(base_url, "POST", "/tools", json=tool)
+    exported = admin(base_url, "GET", "/export")
+    assert [v["name"] for v in exported["views"]] == ["event_badges"]
+    admin(base_url, "DELETE", "/tools/badges_export")
+    admin(base_url, "DELETE", "/views/event_badges")
+
+    # a file whose tool uses a view defined in the same file imports in one go
+    r = admin(base_url, "POST", "/import", json={"views": exported["views"],
+                                                  "tools": [t for t in exported["tools"] if t["name"] == "badges_export"]})
+    assert r["views"] == ["event_badges"] and r["created"] == ["badges_export"]
+    uri, _, _ = asyncio.run(_view_state(base_url, "badges_export"))
+    assert uri.startswith("ui://adm/views/event_badges@")
+    admin(base_url, "DELETE", "/tools/badges_export")
+    admin(base_url, "DELETE", "/views/event_badges")
+
+    # a tool pointing at an unknown custom view is refused with nothing saved
+    bad = requests.post(f"{base_url}/admin/api/import", json={"tools": [tool]}, timeout=10)
+    assert bad.status_code == 422 and "unknown view" in bad.json()["detail"]

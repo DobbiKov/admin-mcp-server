@@ -127,6 +127,16 @@
   .preview-box { resize: vertical; overflow: hidden; height: 380px; min-height: 160px; margin-top: 8px;
                  border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
   .preview-box iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* View editor */
+  main.wide { max-width: 1400px; }
+  .view-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .view-grid { grid-template-columns: 1fr; } }
+  textarea.code { min-height: 420px; font-size: 12.5px; line-height: 1.5; tab-size: 2; white-space: pre; }
+  @media (min-width: 1001px) { .sticky { position: sticky; top: 72px; } }  /* only beside the editor, never over the cards below it */
+  .opt-row { display: grid; grid-template-columns: minmax(90px, 1fr) 110px minmax(120px, 2fr) 32px; gap: 8px; margin-bottom: 8px; }
+  details.help { margin-top: 10px; }
+  details.help summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  details.help pre { max-height: none; }
   .zone-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   .zone-badge { flex: none; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: #fff; background: var(--zc);
                 padding: 3px 9px; border-radius: 5px; }
@@ -148,6 +158,7 @@
     <span class="env-badge" x-show="env" x-text="env"></span>
     <nav>
       <a :class="{on: view==='list' || view==='edit'}" @click="location.hash='#/'" x-text="t('tools')"></a>
+      <a :class="{on: view==='views' || view==='viewEdit'}" @click="location.hash='#/views'" x-text="t('views')"></a>
       <a :class="{on: view==='vars'}" @click="location.hash='#/variables'" x-text="t('variables')"></a>
     </nav>
     <button class="ghost lang" @click="toggleLang()" x-text="lang === 'fr' ? 'EN' : 'FR'"></button>
@@ -155,7 +166,7 @@
   </div>
 </header>
 
-<main>
+<main :class="{wide: view === 'viewEdit'}">
 
   <!-- LOGIN -->
   <section x-show="view==='login'" class="login card">
@@ -451,7 +462,7 @@
                               x-text="t('theme') + ' : ' + t(previewTheme)"></button>
                     </div>
                     <!-- renderPreview() puts a fresh sandboxed iframe here (binding srcdoc does not always repaint) -->
-                    <div class="preview-box" x-init="$nextTick(() => mountPreview())"></div>
+                    <div class="preview-box tool-preview" x-init="$nextTick(() => mountPreview())"></div>
                     <p class="hint" x-text="t('previewHint')"></p>
                   </div>
                 </template>
@@ -484,6 +495,172 @@
       <button class="ghost" @click="varRows.push({key:'', value:''})" x-text="'+ ' + t('addVar')"></button>
     </div>
   </section>
+
+  <!-- VIEWS (list) -->
+  <section x-show="view==='views'">
+    <div class="row between wrap" style="margin-bottom:16px">
+      <div>
+        <h1 x-text="t('views')"></h1>
+        <p class="sub" style="margin:0" x-text="t('viewsSub')"></p>
+      </div>
+      <button class="primary" @click="newView()" x-text="'+ ' + t('newView')"></button>
+    </div>
+    <div class="card" style="padding:12px 8px">
+      <table>
+        <thead><tr><th x-text="t('name')"></th><th x-text="t('type')"></th><th x-text="t('description')"></th><th x-text="t('usedBy')"></th><th></th></tr></thead>
+        <tbody>
+          <template x-for="v in views" :key="v.name">
+            <tr>
+              <td class="name" @click="location.hash='#/view/' + encodeURIComponent(v.name)">
+                <span x-text="v.label[lang] || v.name"></span> <span class="hint mono" x-text="v.name"></span></td>
+              <td><span class="badge-off" x-text="v.builtin ? t('builtin') : t('custom')"></span></td>
+              <td class="desc"><div x-text="v.description[lang]" :title="v.description[lang]"></div></td>
+              <td class="mono" style="font-size:12.5px" x-text="v.used_by.length ? v.used_by.join(', ') : '—'"></td>
+              <td style="text-align:right; white-space:nowrap">
+                <button class="ghost" @click="duplicateView(v.name)" x-text="t('duplicate')"></button>
+                <button class="ghost danger" x-show="!v.builtin" @click="removeView(v)" x-text="t('delete')"></button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- VIEWS (editor) -->
+  <section x-show="view==='viewEdit'">
+    <template x-if="vedit">
+    <div>
+      <div class="row between wrap" style="margin-bottom:16px">
+        <div>
+          <h1 x-text="vIsNew ? t('newView') : (vedit.label || vedit.name)"></h1>
+          <p class="sub" style="margin:0" x-text="vedit.builtin ? t('builtinReadonly') : t('viewEditSub')"></p>
+        </div>
+        <div class="row">
+          <button @click="location.hash='#/views'" x-text="t('cancel')"></button>
+          <button x-show="vedit.builtin || !vIsNew" @click="duplicateView(vedit.name, vedit)" x-text="vedit.builtin ? t('duplicateCustom') : t('duplicate')"></button>
+          <button class="primary" x-show="!vedit.builtin" @click="saveView()" :disabled="busy" x-text="t('save')"></button>
+        </div>
+      </div>
+
+      <div class="view-grid">
+        <div>
+          <div class="card">
+            <h2 x-text="t('basics')"></h2>
+            <div class="grid2">
+              <div class="field">
+                <label class="f"><span x-text="t('viewName')"></span> <span class="req">*</span></label>
+                <input type="text" class="mono" x-model="vedit.name" :readonly="!vIsNew" placeholder="fiche_agent">
+                <p class="hint" x-text="t('viewNameHint')"></p>
+              </div>
+              <div class="field">
+                <label class="f" x-text="t('viewLabel')"></label>
+                <input type="text" x-model="vedit.label" :readonly="vedit.builtin">
+              </div>
+            </div>
+            <div class="field" style="margin:0">
+              <label class="f" x-text="t('description')"></label>
+              <input type="text" x-model="vedit.description" :readonly="vedit.builtin">
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row between"><h2 style="margin:0">HTML</h2>
+              <span class="hint" x-text="htmlSize()"></span></div>
+            <textarea class="mono code" x-model="vedit.html" :readonly="vedit.builtin" spellcheck="false"
+                      @input.debounce.700ms="renderViewPreview()" @keydown.tab.prevent="insertTab($event)"></textarea>
+            <details class="help">
+              <summary x-text="t('helpAdm')"></summary>
+              <pre class="mono">adm.onData(({ data, options, args, error }) => { … })   // each tool result
+adm.onInput(args => { … })        // the model's arguments, before the result
+adm.onContext(ctx => { … })       // { theme: "light" | "dark", locale, … }
+adm.get(obj, "a.b.0")             // read a dotted path
+adm.format(value)                 // dates, numbers, ✓/✗ in the user's language
+adm.el("div", { class: "x", onclick: fn }, "text", child)   // build elements (text is escaped)
+adm.call("tool_name", { … })      // call a server tool → { data, options, args, error }
+adm.say("text")                   // send a message to the conversation
+adm.openLink(url)                 // ask the client to open a link
+CSS variables: --surface --ink --muted --line --accent --hover --err (light and dark)</pre>
+              <p class="hint" x-text="t('helpAdmHint')"></p>
+            </details>
+          </div>
+
+          <div class="card">
+            <div class="row between"><h2 x-text="t('viewOptions')"></h2>
+              <button class="ghost" x-show="!vedit.builtin" @click="vedit.optRows.push({key:'', type:'string', label:''})" x-text="'+ ' + t('addRow')"></button>
+            </div>
+            <p class="hint" style="margin:-6px 0 12px" x-text="t('viewOptionsHint')"></p>
+            <template x-if="vedit.optRows.length === 0"><p class="hint" x-text="t('none')"></p></template>
+            <template x-for="(o, i) in vedit.optRows" :key="i">
+              <div class="opt-row">
+                <input type="text" class="mono" x-model="o.key" :placeholder="t('key')" :readonly="vedit.builtin">
+                <select x-model="o.type" :disabled="vedit.builtin">
+                  <option value="string" x-text="t('tString')"></option>
+                  <option value="list" x-text="t('tList')"></option>
+                </select>
+                <input type="text" x-model="o.label" :placeholder="t('viewLabel')" :readonly="vedit.builtin">
+                <button class="ghost danger" x-show="!vedit.builtin" @click="vedit.optRows.splice(i,1)">✕</button>
+              </div>
+            </template>
+          </div>
+
+          <div class="card" x-show="!vedit.builtin">
+            <h2 x-text="t('domains')"></h2>
+            <p class="hint" style="margin:-6px 0 12px" x-text="t('domainsHint')"></p>
+            <div class="grid2">
+              <div class="field" style="margin:0">
+                <label class="f" x-text="t('resDomains')"></label>
+                <textarea class="mono" style="min-height:60px" x-model="vedit.resDomains" placeholder="https://cdn.jsdelivr.net"></textarea>
+              </div>
+              <div class="field" style="margin:0">
+                <label class="f" x-text="t('conDomains')"></label>
+                <textarea class="mono" style="min-height:60px" x-model="vedit.conDomains" placeholder="https://api.example.org"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="card sticky">
+            <div class="row between">
+              <h2 style="margin:0" x-text="t('preview')"></h2>
+              <div class="row" style="gap:4px">
+                <button class="ghost" @click="vPreviewTheme = vPreviewTheme === 'dark' ? 'light' : 'dark'; renderViewPreview()"
+                        x-text="t('theme') + ' : ' + t(vPreviewTheme)"></button>
+                <button class="ghost" @click="renderViewPreview()" x-text="'↻ ' + t('refresh')"></button>
+              </div>
+            </div>
+            <div class="preview-box" id="view-preview"></div>
+            <label class="f" style="margin-top:12px" x-text="t('sample')"></label>
+            <textarea class="mono" style="min-height:140px" x-model="vedit.sampleText" spellcheck="false"
+                      @input.debounce.700ms="renderViewPreview()"></textarea>
+            <p class="hint" x-text="t('sampleHint')"></p>
+          </div>
+
+          <div class="card" x-show="!vIsNew && !vedit.builtin && vVersions.length">
+            <h2 x-text="t('versions')"></h2>
+            <template x-for="ver in vVersions" :key="ver.version">
+              <div class="row between" style="padding:4px 0; border-top:1px solid var(--line)">
+                <span><b x-text="'v' + ver.version"></b> <span class="hint" x-text="new Date(ver.created_at).toLocaleString(lang)"></span>
+                  <span class="hint" x-show="ver.version === vVersions[0].version" x-text="'— ' + t('current')"></span></span>
+                <button class="ghost" x-show="ver.version !== vVersions[0].version" @click="restoreVersion(ver.version)" x-text="t('restore')"></button>
+              </div>
+            </template>
+          </div>
+
+          <div class="card" x-show="!vIsNew && vedit.usedBy.length">
+            <h2 x-text="t('usedBy')"></h2>
+            <div class="row wrap" style="gap:6px">
+              <template x-for="n in vedit.usedBy" :key="n">
+                <button class="chip" @click="location.hash='#/tool/' + encodeURIComponent(n)" x-text="n"></button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </template>
+  </section>
 </main>
 
 <div class="toast" :class="{err: toast.err}" x-show="toast.msg" x-text="toast.msg" x-transition></div>
@@ -494,6 +671,21 @@ const I18N = {
     zoneMcp: 'Côté modèle', zoneMcpSub: 'Ce que le modèle voit : nom, description et paramètres de l’outil.',
     zoneHttp: 'Côté serveur', zoneHttpSub: 'L’appel envoyé à l’API quand le modèle utilise l’outil.',
     bridge: 'Les paramètres du modèle alimentent la requête :',
+    views: 'Vues', viewsSub: 'Les pages qui affichent le résultat d’un outil dans les clients compatibles MCP Apps. Les vues intégrées sont en lecture seule : dupliquez-les pour les personnaliser.',
+    newView: 'Nouvelle vue', type: 'Type', builtin: 'Intégrée', custom: 'Personnalisée', usedBy: 'Utilisée par',
+    viewEditSub: 'Écrivez le HTML de la vue ; l’aperçu se met à jour avec les données d’exemple. Enregistrer l’applique aux outils qui l’utilisent, sans redémarrage.',
+    builtinReadonly: 'Vue intégrée, en lecture seule. Dupliquez-la pour en faire une vue personnalisée.',
+    duplicateCustom: 'Dupliquer en vue personnalisée', viewName: 'Nom', viewNameHint: 'Minuscules, chiffres et _. Ne peut plus changer après création.',
+    viewLabel: 'Libellé', viewOptions: 'Options', viewOptionsHint: 'Réglages remplis par l’admin dans la zone Affichage de chaque outil, lus par la page dans options.',
+    tList: 'Liste (une par ligne)', domains: 'Domaines autorisés',
+    domainsHint: 'Par défaut la page ne peut rien charger d’extérieur (sauf le SDK MCP Apps). Une origine par ligne, ex. https://cdn.jsdelivr.net.',
+    resDomains: 'Scripts, styles, images, polices', conDomains: 'Requêtes réseau (fetch)',
+    sample: 'Données d’exemple (JSON)', sampleHint: 'Ce que la page reçoit : {"data": …, "options": …, "args": …}. Copiez par ex. la réponse d’un test d’outil.',
+    refresh: 'Actualiser', versions: 'Historique', current: 'actuelle', restore: 'Restaurer',
+    confirmRestore: 'Restaurer la version {v} ? Elle devient une nouvelle version (annulable).',
+    viewSaved: 'Vue enregistrée (version {v}) — appliquée aux outils', confirmDeleteView: 'Supprimer la vue « {n} » ?',
+    badSample: 'Données d’exemple : JSON invalide', helpAdm: 'Aide : ce que la page peut utiliser (objet adm)',
+    helpAdmHint: 'Le texte ajouté avec adm.el ou textContent est échappé ; évitez innerHTML avec des données de l’API.',
     zoneUi: 'Affichage', zoneUiSub: 'Optionnel : une vue (MCP Apps) qui affiche le résultat à l’utilisateur dans les clients compatibles. Le modèle reçoit toujours le texte.',
     view: 'Vue', noView: '— aucune (texte seulement) —', viewHint: 'Sans vue, les clients affichent la réponse du modèle comme aujourd’hui.',
     dataPath: 'Chemin des données', dataPathHint: 'Partie de la réponse JSON donnée à la vue, ex. items ou resultat.liste. Vide = toute la réponse.',
@@ -535,6 +727,21 @@ const I18N = {
     zoneMcp: 'Model side', zoneMcpSub: 'What the model sees: the tool’s name, description and parameters.',
     zoneHttp: 'Server side', zoneHttpSub: 'The call sent to the API when the model uses the tool.',
     bridge: 'The model’s parameters feed the request:',
+    views: 'Views', viewsSub: 'Pages that show a tool’s result in clients that support MCP Apps. Built-in views are read-only: duplicate one to customise it.',
+    newView: 'New view', type: 'Type', builtin: 'Built-in', custom: 'Custom', usedBy: 'Used by',
+    viewEditSub: 'Write the view’s HTML; the preview updates with the sample data. Saving applies it to the tools that use it, without a restart.',
+    builtinReadonly: 'Built-in view, read-only. Duplicate it to make a custom view.',
+    duplicateCustom: 'Duplicate as custom view', viewName: 'Name', viewNameHint: 'Lowercase letters, digits and _. Cannot change after creation.',
+    viewLabel: 'Label', viewOptions: 'Options', viewOptionsHint: 'Settings the admin fills in each tool’s Display zone; the page reads them in options.',
+    tList: 'List (one per line)', domains: 'Allowed domains',
+    domainsHint: 'By default the page cannot load anything from outside (except the MCP Apps SDK). One origin per line, e.g. https://cdn.jsdelivr.net.',
+    resDomains: 'Scripts, styles, images, fonts', conDomains: 'Network requests (fetch)',
+    sample: 'Sample data (JSON)', sampleHint: 'What the page receives: {"data": …, "options": …, "args": …}. Copy a tool test’s response, for example.',
+    refresh: 'Refresh', versions: 'History', current: 'current', restore: 'Restore',
+    confirmRestore: 'Restore version {v}? It becomes a new version (can be undone).',
+    viewSaved: 'View saved (version {v}) — applied to tools', confirmDeleteView: 'Delete view “{n}”?',
+    badSample: 'Sample data: invalid JSON', helpAdm: 'Help: what the page can use (the adm object)',
+    helpAdmHint: 'Text added with adm.el or textContent is escaped; avoid innerHTML with API data.',
     zoneUi: 'Display', zoneUiSub: 'Optional: a view (MCP Apps) that shows the result to the user in clients that support it. The model still gets the text.',
     view: 'View', noView: '— none (text only) —', viewHint: 'Without a view, clients show the model’s answer as they do today.',
     dataPath: 'Data path', dataPathHint: 'Part of the JSON response given to the view, e.g. items or result.list. Empty = the whole response.',
@@ -581,7 +788,9 @@ function app() {
     view: 'loading', env: '', lang: 'fr', loginRequired: false, password: '', busy: false,
     tools: [], variables: {}, defaults: {instruction: ''}, varRows: [], edit: null, isNew: false, origName: null,
     testArgs: {}, testResult: null, toast: {msg: '', err: false}, _prefill: null, _toastTimer: null,
-    views: [], previewHtml: '', previewTheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    views: [], previewHtml: '',
+    vedit: null, vIsNew: false, vVersions: [], vPreviewHtml: '', _viewPrefill: null,
+    vPreviewTheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', previewTheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
 
     t(k) { return (I18N[this.lang] && I18N[this.lang][k]) || k; },
     toggleLang() { this.lang = this.lang === 'fr' ? 'en' : 'fr'; try { localStorage.setItem('lang', this.lang); } catch (e) {} },
@@ -632,8 +841,14 @@ function app() {
       try {
         this.variables = await this.api('GET', '/variables');
         this.defaults = await this.api('GET', '/defaults');
-        if (!this.views.length) this.views = await this.api('GET', '/views');
-        if (h === 'variables') {
+        this.views = await this.api('GET', '/views');
+        if (h === 'views') {
+          this.view = 'views';
+        } else if (h === 'view-new') {
+          this.openView(this._viewPrefill || null, true); this._viewPrefill = null;
+        } else if (h.startsWith('view/')) {
+          this.openView(await this.api('GET', '/views/' + encodeURIComponent(h.slice(5))), false);
+        } else if (h === 'variables') {
           this.varRows = Object.entries(this.variables).map(([key, value]) => ({key, value}));
           this.view = 'vars';
         } else if (h === 'new') {
@@ -726,18 +941,150 @@ function app() {
         this.mountPreview();
       } catch (e) { this.say(e.message, true); }
     },
-    mountPreview() {
+    mountPreview() { this.mountFrame(document.querySelector('.tool-preview'), this.previewHtml, this.previewTheme); },
+    mountFrame(box, html, theme) {
       // A new iframe per render: sandboxed (no allow-same-origin), so the view's code cannot reach this page.
-      const box = document.querySelector('.preview-box');
-      if (!box || !this.previewHtml) return;
+      if (!box || !html) return;
       // Views have a transparent background (the client's shows through): match the previewed theme.
-      box.style.background = this.previewTheme === 'dark' ? '#1c2027' : '#ffffff';
+      box.style.background = theme === 'dark' ? '#1c2027' : '#ffffff';
       const frame = document.createElement('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.title = this.t('preview');
-      frame.srcdoc = this.previewHtml;
+      frame.srcdoc = html;
       box.replaceChildren(frame);
     },
+    // ---- custom views (Views tab)
+    starterView() {
+      return {
+        name: '', label: '', description: '', options: {title: {type: 'string', label: 'Titre'}},
+        html: [
+          '<div id="adm-status"></div>',
+          '<h1 id="title"></h1>',
+          '<div id="out"></div>',
+          '<script>',
+          '  // Called with each tool result: data (the part chosen by the tool\'s data path),',
+          '  // options (set in the tool\'s Display zone), args (the model\'s arguments), error.',
+          '  adm.onData(({ data, options, error }) => {',
+          '    document.getElementById("adm-status").className = error ? "adm-error" : "";',
+          '    document.getElementById("adm-status").textContent = error || "";',
+          '    document.getElementById("title").textContent = options.title || "";',
+          '    const items = Array.isArray(data) ? data : [data];',
+          '    document.getElementById("out").replaceChildren(',
+          '      ...items.map(item => adm.el("pre", {}, adm.format(item)))',
+          '    );',
+          '  });',
+          '</' + 'script>',
+        ].join('\n'),
+        sample: {data: [{name: 'Concert', date: '2026-12-12T20:30:00', price: 32.5}], options: {title: 'Exemple'}, args: {}},
+      };
+    },
+    defaultSample(v) {
+      return {data: [{name: 'Exemple', date: '2026-12-12', value: 42, ok: true}], options: v && v.name === 'table' ? {title: 'Exemple'} : {}, args: {}};
+    },
+    viewToEditor(v) {
+      const text = x => typeof x === 'string' ? x : (x && (x[this.lang] || x.fr || x.en)) || '';
+      const csp = v.csp || {};
+      return {
+        name: v.name || '', label: text(v.label), description: text(v.description), html: v.html || '',
+        builtin: !!v.builtin, usedBy: v.used_by || [],
+        optRows: Object.entries(v.options || {}).map(([key, o]) => ({key, type: o.type || 'string', label: text(o.label)})),
+        resDomains: (csp.resource_domains || []).join('\n'), conDomains: (csp.connect_domains || []).join('\n'),
+        sampleText: JSON.stringify(v.sample || this.defaultSample(v), null, 2),
+      };
+    },
+    editorToView() {
+      const e = this.vedit, lines = s => s.split('\n').map(x => x.trim()).filter(Boolean);
+      const d = {name: e.name.trim(), html: e.html};
+      if (e.label.trim()) d.label = e.label.trim();
+      if (e.description.trim()) d.description = e.description.trim();
+      const options = {};
+      for (const o of e.optRows) if (o.key.trim()) options[o.key.trim()] = o.label.trim() ? {type: o.type, label: o.label.trim()} : {type: o.type};
+      if (Object.keys(options).length) d.options = options;
+      const csp = {};
+      if (lines(e.resDomains).length) csp.resource_domains = lines(e.resDomains);
+      if (lines(e.conDomains).length) csp.connect_domains = lines(e.conDomains);
+      if (Object.keys(csp).length) d.csp = csp;
+      if (e.sampleText.trim()) {
+        try { d.sample = JSON.parse(e.sampleText); } catch (err) { throw new Error(this.t('badSample')); }
+      }
+      return d;
+    },
+    async openView(v, isNew) {
+      this.vIsNew = isNew; this.vVersions = []; this.vPreviewHtml = '';
+      this.vedit = this.viewToEditor(v || this.starterView());
+      this.view = 'viewEdit';
+      if (!isNew && !this.vedit.builtin) {
+        try { this.vVersions = await this.api('GET', '/views/' + encodeURIComponent(this.vedit.name) + '/versions'); } catch (e) {}
+      }
+      await this.$nextTick();
+      this.renderViewPreview();
+    },
+    newView() { this._viewPrefill = null; location.hash = '#/view-new'; if (location.hash === '#/view-new') this.route(); },
+    async duplicateView(name, current) {
+      try {
+        const src = current ? this.editorToView() : await this.api('GET', '/views/' + encodeURIComponent(name));
+        const taken = new Set(this.views.map(v => v.name));
+        let copy = name + '_copie', n = 2;
+        while (taken.has(copy)) copy = name + '_copie' + n++;
+        const plain = x => typeof x === 'string' ? x : (x && (x[this.lang] || x.fr)) || '';
+        const options = Object.fromEntries(Object.entries(src.options || {}).map(([k, o]) => [k, {type: o.type || 'string', label: plain(o.label)}]));
+        this._viewPrefill = {...src, name: copy, label: plain(src.label) + ' (copie)', description: plain(src.description),
+                             options, builtin: false, used_by: [], sample: src.sample || (current ? undefined : this.defaultSample(src))};
+        if (location.hash === '#/view-new') this.route(); else location.hash = '#/view-new';
+      } catch (e) { this.say(e.message, true); }
+    },
+    async saveView() {
+      this.busy = true;
+      try {
+        const d = this.editorToView();
+        const r = this.vIsNew ? await this.api('POST', '/views', d) : await this.api('PUT', '/views/' + encodeURIComponent(d.name), d);
+        this.say(this.t('viewSaved').replace('{v}', r.version));
+        if (this.vIsNew) { location.hash = '#/view/' + encodeURIComponent(d.name); }
+        else { this.vVersions = await this.api('GET', '/views/' + encodeURIComponent(d.name) + '/versions'); }
+      } catch (e) { this.say(e.message, true); }
+      this.busy = false;
+    },
+    async removeView(v) {
+      if (!confirm(this.t('confirmDeleteView').replace('{n}', v.name))) return;
+      try { await this.api('DELETE', '/views/' + encodeURIComponent(v.name)); this.say(this.t('deleted')); this.views = await this.api('GET', '/views'); }
+      catch (e) { this.say(e.message, true); }
+    },
+    async restoreVersion(version) {
+      if (!confirm(this.t('confirmRestore').replace('{v}', version))) return;
+      try {
+        const r = await this.api('POST', '/views/' + encodeURIComponent(this.vedit.name) + '/restore/' + version);
+        this.say(this.t('viewSaved').replace('{v}', r.version));
+        const fresh = await this.api('GET', '/views/' + encodeURIComponent(this.vedit.name));
+        await this.openView(fresh, false);
+      } catch (e) { this.say(e.message, true); }
+    },
+    async renderViewPreview() {
+      if (!this.vedit) return;
+      let payload;
+      try { payload = JSON.parse(this.vedit.sampleText || '{}'); }
+      catch (e) { return; }  // keep the last preview while the sample is being typed
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+      payload = {data: null, options: {}, args: {}, ...payload};
+      try {
+        const r = await this.api('POST', '/views/preview', {
+          html: this.vedit.html, payload,
+          context: {theme: this.vPreviewTheme, locale: this.lang === 'fr' ? 'fr-FR' : 'en-GB'},
+        });
+        this.vPreviewHtml = r.html;
+        this.mountFrame(document.getElementById('view-preview'), r.html, this.vPreviewTheme);
+      } catch (e) { this.say(e.message, true); }
+    },
+    htmlSize() {
+      const kb = new Blob([this.vedit ? this.vedit.html : '']).size / 1024;
+      return kb.toFixed(1) + ' / 512 KB';
+    },
+    insertTab(ev) {
+      const el = ev.target; if (el.readOnly) return;
+      const s = el.selectionStart, e = el.selectionEnd;
+      this.vedit.html = this.vedit.html.slice(0, s) + '  ' + this.vedit.html.slice(e);
+      this.$nextTick(() => el.setSelectionRange(s + 2, s + 2));
+    },
+
     sections() { return this.edit.method === 'GET' ? [{k: 'headers'}, {k: 'query'}] : [{k: 'headers'}, {k: 'query'}, {k: 'body'}]; },
     placeholderNames() { return [...this.edit.params.map(p => p.name).filter(Boolean), ...Object.keys(this.variables)]; },
     insertInUrl(n) {

@@ -76,7 +76,8 @@ def _placeholders(value: Any) -> set:
 
 
 # ---------------------------------------------------------------- validation
-def validate(defn: dict, variables: dict) -> None:
+def validate(defn: dict, variables: dict, views: dict | None = None) -> None:
+    """`views`: custom views by name (built-in views are always known)."""
     name = defn.get("name", "")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         raise ToolDefinitionError(f"Invalid tool name {name!r} (use snake_case)")
@@ -111,7 +112,7 @@ def validate(defn: dict, variables: dict) -> None:
 
     if defn.get("ui"):  # optional MCP Apps view
         try:
-            view_factory.validate_ui(defn["ui"], set(names))
+            view_factory.validate_ui(defn["ui"], set(names), views)
         except view_factory.ViewError as e:
             raise ToolDefinitionError(f"{name}: {e}")
 
@@ -246,9 +247,9 @@ def _pack(data: Any, phrase: str | None, instruction: str) -> str:
 
 
 # ---------------------------------------------------------------- factory
-def build_tool_function(defn: dict, variables: dict):
+def build_tool_function(defn: dict, variables: dict, views: dict | None = None):
     """Create a callable with a real signature so FastMCP derives the schema."""
-    validate(defn, variables)
+    validate(defn, variables, views)
     phrase = defn.get("source_phrase")
     # Optional per-tool instruction for the model; empty -> the default (sent only with a source phrase).
     custom_instruction = (defn.get("instruction") or "").strip()
@@ -286,25 +287,28 @@ def build_tool_function(defn: dict, variables: dict):
     return tool_fn
 
 
-def tool_options(defn: dict) -> dict:
+def tool_options(defn: dict, views: dict | None = None) -> dict:
     """Keyword arguments for mcp.tool(...): name, description and, with a view, the link to it."""
     opts = {"name": defn["name"], "description": defn["description"]}
-    app = view_factory.app_config(defn.get("ui"))
+    app = view_factory.app_config(defn.get("ui"), views)
     if app is not None:
-        opts["app"] = app
+        opts["app"] = app  # -> _meta.ui.resourceUri (current MCP Apps spec)
+        # Also the flat key older hosts read, as the official ext-apps SDK's registerAppTool does.
+        opts["meta"] = {view_factory.LEGACY_RESOURCE_URI_KEY: app.resource_uri}
     return opts
 
 
 def register_tools(mcp, config: dict) -> list:
     """Register every enabled tool of `config` on `mcp`. Returns registered names."""
     variables = config.get("variables", {})
+    views = {v["name"]: v for v in config.get("views", [])}
     registered = []
     for defn in config.get("tools", []):
         if not defn.get("enabled", True):
             continue
         try:
-            fn = build_tool_function(defn, variables)
-            mcp.tool(**tool_options(defn))(fn)
+            fn = build_tool_function(defn, variables, views)
+            mcp.tool(**tool_options(defn, views))(fn)
             registered.append(defn["name"])
             logger.info("Tool registered: %s", defn["name"])
         except ToolDefinitionError as e:
